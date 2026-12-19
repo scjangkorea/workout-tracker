@@ -206,23 +206,22 @@
       box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
     }
 
-    /* Exercise Cards */
+    /* Exercise Cards (2-Row Full-Title S24 Ultra Layout - No Truncation) */
     .ex-card {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
+      flex-direction: column;
       padding: 13px 14px;
       border-radius: 20px;
       background: rgba(17, 24, 39, 0.88);
-      border: 1.5px solid rgba(148, 163, 184, 0.14);
+      border: 1.5px solid rgba(148, 163, 184, 0.15);
       transition: all 0.15s ease;
     }
     .ex-card.done {
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(17, 24, 39, 0.92) 100%);
-      border-color: rgba(16, 185, 129, 0.5);
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(17, 24, 39, 0.94) 100%);
+      border-color: rgba(16, 185, 129, 0.52);
     }
     .ex-card.rest {
-      opacity: 0.72;
+      opacity: 0.75;
       border-color: rgba(100, 116, 139, 0.25);
     }
     .ex-card.pain {
@@ -230,21 +229,98 @@
       background: rgba(244, 63, 94, 0.08);
     }
     .ex-icon-big {
-      width: 52px;
-      height: 52px;
-      border-radius: 16px;
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
       background: rgba(30, 41, 59, 0.95);
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      border: 1px solid rgba(148, 163, 184, 0.22);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 26px;
+      font-size: 23px;
       flex-shrink: 0;
     }
     .ex-icon-big.done {
       background: rgba(16, 185, 129, 0.22);
       border-color: #10b981;
       box-shadow: 0 0 14px rgba(16, 185, 129, 0.25);
+    }
+    .ex-full-title {
+      font-size: 16px;
+      font-weight: 900;
+      color: #f8fafc;
+      line-height: 1.32;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .equip-no-badge {
+      font-size: 11px;
+      font-weight: 900;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      flex-shrink: 0;
+    }
+    .guide-hint-pill {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.26);
+    }
+    .routine-chip {
+      padding: 6px 11px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(99, 102, 241, 0.28);
+      color: #c7d2fe;
+      font-size: 12px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .routine-chip.active {
+      background: linear-gradient(135deg, #6366f1 0%, #06b6d4 100%);
+      color: #ffffff;
+      border-color: #818cf8;
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+    }
+    .routine-step-banner {
+      margin-top: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(99, 102, 241, 0.14);
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .guide-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 70;
+      background: rgba(2, 6, 23, 0.84);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .guide-photo-frame {
+      width: 100%;
+      max-height: 290px;
+      object-fit: cover;
+      border-radius: 18px;
+      border: 1.5px solid rgba(148, 163, 184, 0.24);
+      background: #090d16;
+    }
+    .guide-photo-frame.expanded {
+      max-height: none;
+      object-fit: contain;
     }
     .part-badge {
       font-size: 12px;
@@ -578,10 +654,13 @@
             <h1 class="text-base font-black tracking-tight text-white">헬스일지 Pro</h1>
             <span class="text-xs px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">S24 Ultra</span>
           </div>
-          <p class="text-xs text-slate-400">2024.03 ~ 매일의 체중 & 18종 웨이트 기록</p>
+          <p class="text-[11px] text-slate-400">우리 아파트 헬스장 26종 가이드 & 체중·운동일지</p>
         </div>
       </div>
       <div class="flex items-center gap-1.5">
+        <button onclick="AppActions.openGymCatalog()" class="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-xs font-extrabold border border-cyan-500/35">
+          📸 기구도감
+        </button>
         <button onclick="AppActions.goToday()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-extrabold border border-slate-700">
           오늘로
         </button>
@@ -614,9 +693,11 @@
 
   <!-- Set Editor Bottom Sheet Modal -->
   <div id="modal-container"></div>
+  <!-- Equipment Guide & 26-Machine Catalog Modal -->
+  <div id="guide-modal-container"></div>
 
-  <script src="./seed_data.js?v=20261024e"></script>
-  <script src="./app.js?v=20261024e"></script>
+  <script src="./seed_data.js?v=20261219a"></script>
+  <script src="./app.js?v=20261219a"></script>
   <script>
     if ('serviceWorker' in navigator) {
       let refreshing = false;
@@ -627,7 +708,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=20261024e').then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=20261219a').then((reg) => {
           try { reg.update(); } catch (e) {}
         }).catch(() => {});
       });

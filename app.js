@@ -9,6 +9,7 @@
   let selectedDate = '2026-10-16';
   let activeTab = 'log'; // 'log' | 'stats' | 'calendar' | 'settings'
   let activeCategory = 'all'; // 'all' | 'lower' | 'upper' | 'cardio' | 'done'
+  let activeRoutineFilter = 'none'; // 'none' | 'regular' | routine.id
   let activeStatsSubTab = 'weight'; // 'weight' | 'cardio' | 'strength' | 'habit'
   let cardioFilter = 'all'; // 'all' | 'treadmill' | 'running'
   let weightRange = 'ALL'; // '1M' | '3M' | '6M' | '1Y' | 'ALL'
@@ -18,6 +19,7 @@
   let heatmapYear = 2026;
   let editingExerciseId = null;
   let modalState = null;
+  let guideModalState = null; // { mode: 'exercise'|'equipNo'|'catalog', exId, equipNo, section, photoExpanded, fromCatalog }
 
   // Timer State
   let timerInterval = null;
@@ -48,18 +50,22 @@
             }
           } catch (e) {}
         }
-        // Always synchronize the 18 core exercises from seed (ensuring 무릎펴기(레그익스텐션) is present)
+        // Always synchronize all 26 apartment gym machines + core exercises from seed
         if (window.INITIAL_WORKOUT_DATA) {
+          appData.gymGuide = window.INITIAL_WORKOUT_DATA.gymGuide;
           const seedExercises = JSON.parse(JSON.stringify(window.INITIAL_WORKOUT_DATA.exercises));
           const seedIds = new Set(seedExercises.map((e) => e.id));
-          // If user added a custom exercise for 레그프레스 / 다리로 밀기 or 뛰기, migrate its logs
+          // If user added a custom exercise for 레그프레스 / 다리로 밀기 / 뛰기 / 레그컬, migrate its logs
           const customLegPressIds = (appData.exercises || [])
             .filter((e) => !seedIds.has(e.id) && (e.name.includes('레그프레스') || e.name.includes('다리로 밀기')))
             .map((e) => e.id);
           const customRunningIds = (appData.exercises || [])
             .filter((e) => !seedIds.has(e.id) && (e.name.includes('뛰기') || e.name.includes('러닝')))
             .map((e) => e.id);
-          if ((customLegPressIds.length > 0 || customRunningIds.length > 0) && appData.days) {
+          const customLegCurlIds = (appData.exercises || [])
+            .filter((e) => !seedIds.has(e.id) && (e.name.includes('레그 컬') || e.name.includes('레그컬') || e.name.includes('무릎 구부리기')))
+            .map((e) => e.id);
+          if ((customLegPressIds.length > 0 || customRunningIds.length > 0 || customLegCurlIds.length > 0) && appData.days) {
             for (const dayVal of Object.values(appData.days)) {
               if (dayVal && dayVal.r) {
                 for (const cid of customLegPressIds) {
@@ -72,16 +78,20 @@
                     dayVal.r['running'] = dayVal.r[cid];
                   }
                 }
+                for (const cid of customLegCurlIds) {
+                  if (dayVal.r[cid] && !dayVal.r['leg_curl']) {
+                    dayVal.r['leg_curl'] = dayVal.r[cid];
+                  }
+                }
               }
             }
           }
           const customExercises = (appData.exercises || []).filter(
             (e) =>
               !seedIds.has(e.id) &&
-              e.id !== 'leg_curl' &&
-              e.name !== '무릎 구부리기' &&
               !customLegPressIds.includes(e.id) &&
-              !customRunningIds.includes(e.id)
+              !customRunningIds.includes(e.id) &&
+              !customLegCurlIds.includes(e.id)
           );
           appData.exercises = [...seedExercises, ...customExercises];
 
@@ -296,6 +306,59 @@
       }
     }
 
+    if (exType === 'multi_reps') {
+      if (s === 'O') {
+        return {
+          status: 'done',
+          repList: [50, 30, 50, 30, 30],
+          sets: 5,
+          totalReps: 190,
+          raw: s,
+          display: '완료 (O)'
+        };
+      }
+      if (inner.includes('/') || inner.includes(',')) {
+        const parts = inner.split(/[\/,]/).map((x) => parseInt(x.trim(), 10)).filter((n) => !isNaN(n) && n > 0);
+        if (parts.length > 0) {
+          const totalReps = parts.reduce((a, b) => a + b, 0);
+          return {
+            status: 'done',
+            repList: parts,
+            sets: parts.length,
+            totalReps,
+            raw: s,
+            display: `${parts.join('/')}회 (총 ${totalReps}회)`
+          };
+        }
+      }
+      const m = inner.match(/^(\d+)\s+(\d+)$/);
+      if (m) {
+        const rCnt = parseInt(m[1], 10);
+        const sCnt = parseInt(m[2], 10);
+        const parts = Array(sCnt).fill(rCnt);
+        return {
+          status: 'done',
+          repList: parts,
+          sets: sCnt,
+          totalReps: rCnt * sCnt,
+          raw: s,
+          display: `${rCnt}회 × ${sCnt}세트 (총 ${rCnt * sCnt}회)`
+        };
+      }
+      const single = parseInt(inner, 10);
+      if (!isNaN(single) && single > 0) {
+        return {
+          status: 'done',
+          repList: [single],
+          sets: 1,
+          totalReps: single,
+          raw: s,
+          display: `${single}회 완료`
+        };
+      }
+      return { status: 'done', repList: [50, 30, 50, 30, 30], sets: 5, totalReps: 190, raw: s, display: s };
+    }
+
     if (exType === 'reps') {
       if (inner.includes(',')) {
         const parts = inner.split(',').map((x) => parseInt(x.trim(), 10)).filter((n) => !isNaN(n));
@@ -448,6 +511,8 @@
       return exId === 'running' ? 'O(20분 3.0km)' : 'O(30분 2.5km)';
     }
     if (latestRaw) return latestRaw;
+    if (ex.defaultPreset) return ex.defaultPreset;
+    if (ex.type === 'multi_reps') return 'O(50/30/50/30/30)';
     if (ex.type === 'check') return 'O';
     if (ex.type === 'stairs') return 'O';
     if (ex.type === 'time') return 'O(60)';
@@ -490,6 +555,8 @@
     let totalDistKm = 0;
     let maxSpeedKmh = 0;
     let recordedDistDays = 0;
+    let maxTotalReps = 0;
+    let sumTotalReps = 0;
     for (const d of Object.keys(appData.days)) {
       const raw = appData.days[d]?.r?.[exId];
       if (!raw) continue;
@@ -508,12 +575,16 @@
           if (p.speedKmh > maxSpeedKmh) maxSpeedKmh = p.speedKmh;
           totalMinutes += p.minutes || 0;
           totalDistKm += p.distanceKm || 0;
+        } else if (ex.type === 'multi_reps' || ex.type === 'reps') {
+          const tr = p.totalReps || 0;
+          if (tr > maxTotalReps) maxTotalReps = tr;
+          sumTotalReps += tr;
         }
       }
     }
     totalMinutes = Math.round(totalMinutes * 10) / 10;
     totalDistKm = Math.round(totalDistKm * 100) / 100;
-    return { maxW, maxSec, doneDays, hasBodyweightDip, maxMinutes, maxDistKm, totalMinutes, totalDistKm, maxSpeedKmh, recordedDistDays };
+    return { maxW, maxSec, doneDays, hasBodyweightDip, maxMinutes, maxDistKm, totalMinutes, totalDistKm, maxSpeedKmh, recordedDistDays, maxTotalReps, sumTotalReps };
   }
 
   // Format Date Korean
@@ -636,7 +707,97 @@
     setCategory(cat) {
       vibrate(10);
       activeCategory = cat;
+      if (cat !== 'all') activeRoutineFilter = 'none';
       renderApp();
+    },
+    setRoutineFilter(rId) {
+      vibrate(12);
+      if (activeRoutineFilter === rId) {
+        activeRoutineFilter = 'none';
+      } else {
+        activeRoutineFilter = rId;
+        activeCategory = 'all';
+      }
+      renderApp();
+    },
+    openExerciseGuide(exId, fromCatalog = false) {
+      vibrate(15);
+      const ex = appData.exercises.find((e) => e.id === exId);
+      if (!ex) return;
+      if (!ex.guide && !ex.equipNo) {
+        window.AppActions.openExerciseModal(exId);
+        return;
+      }
+      guideModalState = {
+        mode: 'exercise',
+        exId,
+        equipNo: ex.equipNo || null,
+        section: guideModalState?.section || 'all',
+        photoExpanded: false,
+        fromCatalog
+      };
+      renderGuideModal();
+    },
+    openEquipNoGuide(no, fromCatalog = true) {
+      vibrate(15);
+      const matchedEx = appData.exercises.find((e) => e.equipNo === no && !e.archived);
+      guideModalState = {
+        mode: 'equipNo',
+        exId: matchedEx ? matchedEx.id : null,
+        equipNo: no,
+        section: guideModalState?.section || 'all',
+        photoExpanded: false,
+        fromCatalog
+      };
+      renderGuideModal();
+    },
+    openGymCatalog(section = 'all') {
+      vibrate(15);
+      guideModalState = {
+        mode: 'catalog',
+        section,
+        photoExpanded: false
+      };
+      renderGuideModal();
+    },
+    setCatalogSection(sec) {
+      vibrate(10);
+      if (!guideModalState) guideModalState = { mode: 'catalog', section: sec };
+      else {
+        guideModalState.mode = 'catalog';
+        guideModalState.section = sec;
+      }
+      renderGuideModal();
+    },
+    toggleGuidePhotoExpand() {
+      if (!guideModalState) return;
+      guideModalState.photoExpanded = !guideModalState.photoExpanded;
+      renderGuideModal();
+    },
+    closeGuideModal() {
+      guideModalState = null;
+      const el = document.getElementById('guide-modal-container');
+      if (el) el.innerHTML = '';
+    },
+    jumpFromGuideToRecord(exId) {
+      window.AppActions.closeGuideModal();
+      if (exId) {
+        if (activeTab !== 'log') {
+          activeTab = 'log';
+          renderApp();
+        }
+        window.AppActions.openExerciseModal(exId);
+      }
+    },
+    applyRoutineFromCatalog(rId) {
+      vibrate(15);
+      window.AppActions.closeGuideModal();
+      activeTab = 'log';
+      activeCategory = 'all';
+      activeRoutineFilter = rId;
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast('선택한 추천 루틴 순서로 운동 목록이 정렬되었습니다!');
     },
     quickToggleDone(exId) {
       vibrate(20);
@@ -681,6 +842,7 @@
       // If batch rest tag clicked, offer to mark corresponding exercises as rest
       if (tag === '휴식' || tag === '하체 휴식' || tag === '상체 휴식') {
         appData.exercises.forEach((ex) => {
+          if (ex.archived) return;
           if (ex.category === 'cardio' && ex.id !== 'hanging') return;
           if (tag === '하체 휴식' && ex.category !== 'lower') return;
           if (tag === '상체 휴식' && ex.category !== 'upper') return;
@@ -721,6 +883,17 @@
           if (fallbackP && fallbackP.durations) durations = [...fallbackP.durations];
         }
         modalState = { type: 'time', durations };
+      } else if (ex.type === 'multi_reps') {
+        let repList = [50, 30, 50, 30, 30];
+        if (parsed && parsed.status === 'done' && parsed.repList && parsed.repList.length > 0) {
+          repList = [...parsed.repList];
+        } else {
+          const fallbackP = parseWorkoutCell(getLatestPresetForExercise(exId, selectedDate), ex.type, ex.id);
+          if (fallbackP && fallbackP.repList && fallbackP.repList.length > 0) {
+            repList = [...fallbackP.repList];
+          }
+        }
+        modalState = { type: 'multi_reps', repList };
       } else if (ex.type === 'reps') {
         let reps = 10, sets = 3;
         if (parsed && parsed.status === 'done') {
@@ -820,6 +993,30 @@
       modalState[field] = Math.max(1, (modalState[field] || 1) + delta);
       renderModal();
     },
+    modalAdjustMultiRep(idx, delta) {
+      vibrate(10);
+      if (!modalState || !modalState.repList) return;
+      modalState.repList[idx] = Math.max(5, (modalState.repList[idx] || 30) + delta);
+      renderModal();
+    },
+    modalAddMultiRep(val = 30) {
+      vibrate(12);
+      if (!modalState || !modalState.repList) return;
+      modalState.repList.push(val);
+      renderModal();
+    },
+    modalRemoveMultiRep(idx) {
+      vibrate(12);
+      if (!modalState || !modalState.repList || modalState.repList.length <= 1) return;
+      modalState.repList.splice(idx, 1);
+      renderModal();
+    },
+    modalResetMultiRepPreset(arr) {
+      vibrate(12);
+      if (!modalState) return;
+      modalState.repList = [...arr];
+      renderModal();
+    },
     modalAdjustCardioTime(delta) {
       vibrate(10);
       if (!modalState) return;
@@ -879,6 +1076,8 @@
         rawStr = `O(${parts.join(', ')})`;
       } else if (modalState.type === 'time') {
         rawStr = `O(${modalState.durations.join('/')})`;
+      } else if (modalState.type === 'multi_reps') {
+        rawStr = `O(${modalState.repList.join('/')})`;
       } else if (modalState.type === 'reps') {
         rawStr = `${modalState.reps} ${modalState.sets}`;
       } else if (modalState.type === 'stairs') {
@@ -1048,12 +1247,12 @@
         id,
         row: appData.exercises.length + 7,
         name,
-        shortName: name.slice(0, 8),
+        shortName: name,
         category: catEl ? catEl.value : 'upper',
         part: partEl && partEl.value.trim() ? partEl.value.trim() : '전신',
         type: typeEl ? typeEl.value : 'weight',
         icon: iconEl ? iconEl.value : '🏋️',
-        unit: typeEl && typeEl.value === 'time' ? '초' : (typeEl && typeEl.value === 'reps' ? '회' : 'kg')
+        unit: typeEl && typeEl.value === 'time' ? '초' : ((typeEl && (typeEl.value === 'reps' || typeEl.value === 'multi_reps')) ? '회' : 'kg')
       });
       saveData();
       showToast(`'${name}' 종목이 추가되었습니다!`);
@@ -1256,6 +1455,43 @@
           </button>
         </div>
       `;
+    } else if (modalState.type === 'multi_reps') {
+      const totalReps = modalState.repList.reduce((a, b) => a + b, 0);
+      bodyHTML = `
+        <div class="space-y-2.5 mb-4">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-slate-400 font-bold">세트별 반복 횟수 (기본 50/30/50/30/30)</span>
+            <span class="text-emerald-400 font-extrabold">총 ${totalReps}회 (${modalState.repList.length}세트)</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 mb-1">
+            <button onclick="AppActions.modalResetMultiRepPreset([50,30,50,30,30])" class="tag-chip ${modalState.repList.join('/') === '50/30/50/30/30' ? 'selected' : ''}">
+              ⚡ 기본 50/30/50/30/30 (190회)
+            </button>
+            <button onclick="AppActions.modalResetMultiRepPreset([50,50,50,50])" class="tag-chip ${modalState.repList.join('/') === '50/50/50/50' ? 'selected' : ''}">
+              50×4세트 (200회)
+            </button>
+            <button onclick="AppActions.modalResetMultiRepPreset([30,30,30,30,30])" class="tag-chip ${modalState.repList.join('/') === '30/30/30/30/30' ? 'selected' : ''}">
+              30×5세트 (150회)
+            </button>
+          </div>
+          ${modalState.repList.map((cnt, idx) => `
+            <div class="stepper-card flex items-center justify-between">
+              <span class="text-xs font-extrabold text-slate-300">${idx + 1}세트</span>
+              <div class="flex items-center gap-1.5">
+                <button onclick="AppActions.modalAdjustMultiRep(${idx}, -10)" class="step-btn">-10</button>
+                <button onclick="AppActions.modalAdjustMultiRep(${idx}, -5)" class="step-btn">-5</button>
+                <span class="text-lg font-black text-emerald-400 w-14 text-center">${cnt}회</span>
+                <button onclick="AppActions.modalAdjustMultiRep(${idx}, 5)" class="step-btn">+5</button>
+                <button onclick="AppActions.modalAdjustMultiRep(${idx}, 10)" class="step-btn">+10</button>
+                ${modalState.repList.length > 1 ? `<button onclick="AppActions.modalRemoveMultiRep(${idx})" class="text-rose-400 text-sm px-1">✕</button>` : ''}
+              </div>
+            </div>
+          `).join('')}
+          <button onclick="AppActions.modalAddMultiRep(30)" class="w-full py-2.5 rounded-xl border border-dashed border-slate-600 text-slate-300 text-sm font-semibold">
+            + 세트 추가 (+30회)
+          </button>
+        </div>
+      `;
     } else if (modalState.type === 'reps') {
       bodyHTML = `
         <div class="grid grid-cols-2 gap-3 mb-4">
@@ -1363,15 +1599,22 @@
       <div class="modal-backdrop" onclick="if(event.target===this) AppActions.closeModal()">
         <div class="modal-sheet">
           <div class="w-12 h-1.5 bg-slate-600 rounded-full mx-auto mb-3"></div>
-          <div class="flex items-center justify-between mb-3">
-            <div class="flex items-center gap-3">
-              <div class="ex-icon-box">${ex.icon}</div>
-              <div>
-                <h3 class="text-lg font-extrabold text-white leading-tight">${ex.name}</h3>
-                <p class="text-xs text-slate-400">${ex.part} · 누적 ${pr.doneDays}일 수행 ${pr.maxW ? `· 최고 PR ${pr.maxW}kg` : (pr.maxDistKm ? `· 최고 ${pr.maxDistKm}km (${pr.maxMinutes}분)` : '')}</p>
+          <div class="flex items-start justify-between gap-2 mb-3">
+            <div class="flex items-start gap-3 flex-1 min-w-0">
+              <div class="ex-icon-box shrink-0">${ex.icon}</div>
+              <div class="min-w-0">
+                <h3 class="text-base font-extrabold text-white leading-snug break-keep">${ex.name}</h3>
+                <p class="text-xs text-slate-400 mt-0.5">${ex.part} · 누적 ${pr.doneDays}일 수행 ${pr.maxW ? `· 최고 PR ${pr.maxW}kg` : (pr.maxDistKm ? `· 최고 ${pr.maxDistKm}km` : (pr.maxTotalReps ? `· 최고 ${pr.maxTotalReps}회` : ''))}</p>
               </div>
             </div>
-            <button onclick="AppActions.closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${(ex.guide || ex.equipNo) ? `
+                <button onclick="AppActions.openExerciseGuide('${ex.id}')" class="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-xs font-extrabold">
+                  📖 사용법·팁
+                </button>
+              ` : ''}
+              <button onclick="AppActions.closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
           </div>
 
           ${bodyHTML}
@@ -1405,9 +1648,234 @@
 
           ${currentRaw ? `
             <button onclick="AppActions.modalSaveDirectString('')" class="w-full py-2 text-xs text-rose-400 font-semibold">
-              이 날의 ${ex.shortName} 기록 비우기 (초기화)
+              이 날의 ${ex.name} 기록 비우기 (초기화)
             </button>
           ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // Render Equipment Usage Guide & 26-Machine Gym Catalog Modal
+  function renderGuideModal() {
+    const container = document.getElementById('guide-modal-container');
+    if (!container) return;
+    if (!guideModalState) {
+      container.innerHTML = '';
+      return;
+    }
+
+    const gymGuide = appData.gymGuide || window.INITIAL_WORKOUT_DATA?.gymGuide || {};
+    const equipmentsMap = gymGuide.equipments || {};
+
+    if (guideModalState.mode === 'exercise' || guideModalState.mode === 'equipNo') {
+      const ex = guideModalState.exId ? appData.exercises.find((e) => e.id === guideModalState.exId) : null;
+      const eqObj = guideModalState.equipNo ? (equipmentsMap[guideModalState.equipNo] || equipmentsMap[String(guideModalState.equipNo)]) : null;
+      const guide = eqObj || ex?.guide;
+      if (!guide) {
+        container.innerHTML = '';
+        return;
+      }
+      const isKneeTip = (guide.tipLabel || '').includes('무릎');
+
+      container.innerHTML = `
+        <div class="guide-modal-backdrop" onclick="if(event.target===this) AppActions.closeGuideModal()">
+          <div class="modal-sheet" style="max-height: 92vh;">
+            <div class="w-12 h-1.5 bg-slate-600 rounded-full mx-auto mb-3"></div>
+            <div class="flex items-start justify-between gap-2 mb-3">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap mb-1">
+                  ${guideModalState.fromCatalog ? `
+                    <button onclick="AppActions.openGymCatalog('${guideModalState.section || 'all'}')" class="px-2 py-0.5 rounded-lg bg-slate-800 text-cyan-300 text-xs font-extrabold border border-slate-700">
+                      ‹ 26종 도감으로
+                    </button>
+                  ` : ''}
+                  ${guide.no ? `<span class="equip-no-badge">기구 #${guide.no}</span>` : ''}
+                  <span class="text-xs font-bold text-slate-400">${guide.section || ''}</span>
+                </div>
+                <h3 class="text-lg font-black text-white leading-snug break-keep">${ex ? ex.name : guide.koName}</h3>
+                ${guide.enName ? `<p class="text-xs text-slate-400 font-semibold">${guide.enName}</p>` : ''}
+              </div>
+              <button onclick="AppActions.closeGuideModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold shrink-0">✕</button>
+            </div>
+
+            ${guide.image ? `
+              <div class="mb-3.5">
+                <img src="${guide.image}" alt="${guide.koName}"
+                  onclick="AppActions.toggleGuidePhotoExpand()"
+                  class="guide-photo-frame ${guideModalState.photoExpanded ? 'expanded' : ''} cursor-pointer" />
+                <div class="text-[11px] text-slate-400 text-center mt-1">
+                  📸 우리 아파트 헬스장 실물 기구 (사진 터치 시 ${guideModalState.photoExpanded ? '기본 크기로 축소' : '원본 전체 비율로 확대'})
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="space-y-2.5 mb-4">
+              <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
+                <div class="text-xs font-extrabold text-rose-400 mb-0.5">🎯 타겟 근육</div>
+                <div class="text-sm font-extrabold text-white leading-snug break-keep">${guide.target}</div>
+              </div>
+
+              <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
+                <div class="text-xs font-extrabold text-cyan-400 mb-1">⚙️ 기구 세팅법</div>
+                <div class="text-sm text-slate-200 leading-relaxed break-keep">${guide.setting}</div>
+              </div>
+
+              <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
+                <div class="text-xs font-extrabold text-emerald-400 mb-1">🏋️ 정확한 동작</div>
+                <div class="text-sm text-slate-200 leading-relaxed break-keep">${guide.action}</div>
+              </div>
+
+              <div class="p-3.5 rounded-2xl ${isKneeTip ? 'bg-emerald-500/15 border border-emerald-500/45' : 'bg-amber-500/15 border border-amber-500/45'}">
+                <div class="text-xs font-black ${isKneeTip ? 'text-emerald-300' : 'text-amber-300'} mb-1">
+                  ${isKneeTip ? '🛡️' : '💡'} ${guide.tipLabel || '핵심 팁'}
+                </div>
+                <div class="text-sm text-white font-bold leading-relaxed break-keep">${guide.tip}</div>
+              </div>
+            </div>
+
+            <div class="flex gap-2">
+              <button onclick="AppActions.openGymCatalog('${guideModalState.section || 'all'}')" class="px-3.5 py-3.5 rounded-2xl bg-slate-800 text-cyan-300 font-extrabold text-xs border border-slate-700 shrink-0">
+                📸 26종 도감
+              </button>
+              ${ex && !ex.archived ? `
+                <button onclick="AppActions.jumpFromGuideToRecord('${ex.id}')" class="flex-1 py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/25">
+                  ✍️ 바로 운동 세트 기록하기
+                </button>
+              ` : `
+                <button onclick="AppActions.closeGuideModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-700 text-white font-black text-sm">
+                  닫기
+                </button>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // Catalog & Routine Guide Mode
+    const sec = guideModalState.section || 'all';
+    const allEqList = Object.values(equipmentsMap).sort((a, b) => a.no - b.no);
+    const filteredEqList = allEqList.filter((eq) => {
+      if (sec === 'all' || sec === 'routines') return true;
+      return (eq.section || '').startsWith(sec + '.');
+    });
+
+    let catalogBody = '';
+    if (sec === 'routines') {
+      const routines = gymGuide.routines || [];
+      const safetyList = gymGuide.cardioSafety || [];
+      catalogBody = `
+        <div class="space-y-3 pb-2">
+          <div class="p-3.5 rounded-2xl bg-emerald-500/12 border border-emerald-500/40">
+            <div class="text-xs font-black text-emerald-300 mb-1">🛡️ 무릎 보호 핵심 원칙</div>
+            <p class="text-xs text-slate-100 leading-relaxed break-keep">${gymGuide.kneePrinciple || ''}</p>
+          </div>
+
+          ${routines.map((rt) => `
+            <div class="p-3.5 rounded-2xl bg-slate-900/95 border border-slate-800">
+              <div class="flex items-start justify-between gap-2 mb-2">
+                <div>
+                  <h4 class="text-sm font-black text-white break-keep">${rt.title}</h4>
+                  <p class="text-xs text-cyan-300 font-semibold mt-0.5">${rt.target}</p>
+                </div>
+                <button onclick="AppActions.applyRoutineFromCatalog('${rt.id}')" class="px-2.5 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs shrink-0">
+                  이 루틴 적용 ›
+                </button>
+              </div>
+              <div class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-2.5 py-1.5 mb-2 break-keep">
+                💡 ${rt.tips}
+              </div>
+              <div class="space-y-1.5">
+                ${rt.steps.map((st) => {
+                  const stEx = appData.exercises.find((e) => e.id === st.exId);
+                  return `
+                    <div onclick="AppActions.openExerciseGuide('${st.exId}', true)" class="p-2 rounded-xl bg-slate-950/70 border border-slate-800/80 flex items-center justify-between gap-2 cursor-pointer">
+                      <span class="text-xs font-bold text-white break-keep">
+                        <b class="text-emerald-400 mr-1">${st.order === 0 ? '웜업' : st.order + '.'}</b>
+                        ${stEx ? stEx.name : st.exId}
+                      </span>
+                      <span class="text-[11px] text-slate-400 shrink-0">${st.guideSet}</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `).join('')}
+
+          <div class="p-3.5 rounded-2xl bg-slate-900/95 border border-slate-800">
+            <div class="text-xs font-black text-cyan-300 mb-2">🏃 유산소 연계 및 안전 수칙</div>
+            <div class="space-y-1.5 text-xs text-slate-200 leading-relaxed">
+              ${safetyList.map((item) => `<p class="break-keep">• ${item}</p>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      catalogBody = `
+        <div class="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/35 mb-3">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-black text-emerald-300">🛡️ 무릎 보호 핵심 원칙</span>
+            <button onclick="AppActions.setCatalogSection('routines')" class="text-[11px] font-extrabold text-cyan-300 underline">추천 루틴표 보기 ›</button>
+          </div>
+          <p class="text-xs text-slate-200 leading-relaxed break-keep">${gymGuide.kneePrinciple || ''}</p>
+        </div>
+
+        <div class="space-y-2.5 pb-2">
+          ${filteredEqList.map((eq) => {
+            const matchedEx = appData.exercises.find((e) => e.equipNo === eq.no && !e.archived);
+            const pr = matchedEx ? getExercisePR(matchedEx.id) : null;
+            return `
+              <div onclick="AppActions.openEquipNoGuide(${eq.no}, true)" class="p-2.5 rounded-2xl bg-slate-900/95 border border-slate-800 hover:border-emerald-500/50 flex items-start gap-3 cursor-pointer">
+                <img src="${eq.image}" alt="${eq.koName}" class="w-20 h-20 rounded-xl object-cover shrink-0 border border-slate-700 bg-slate-950" />
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="equip-no-badge">#${eq.no}</span>
+                    <span class="text-sm font-black text-white leading-snug break-keep">${matchedEx ? matchedEx.name : eq.koName}</span>
+                  </div>
+                  <div class="text-xs text-rose-300 font-semibold mt-1 break-keep">🎯 ${eq.target}</div>
+                  <div class="text-xs text-slate-400 mt-1 break-keep line-clamp-2">💡 ${eq.tip}</div>
+                  ${pr && pr.doneDays > 0 ? `
+                    <div class="text-[11px] text-emerald-400 font-bold mt-1">✓ 내 누적 기록 ${pr.doneDays}일 ${pr.maxW ? `· 최고 PR ${pr.maxW}kg` : ''}</div>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    container.innerHTML = `
+      <div class="guide-modal-backdrop" onclick="if(event.target===this) AppActions.closeGuideModal()">
+        <div class="modal-sheet" style="max-height: 92vh;">
+          <div class="w-12 h-1.5 bg-slate-600 rounded-full mx-auto mb-3"></div>
+          <div class="flex items-start justify-between gap-2 mb-3">
+            <div>
+              <h3 class="text-lg font-black text-white">📸 우리 아파트 헬스장 기구 도감</h3>
+              <p class="text-xs text-slate-400">보유 기구 26종 실물 사진 · 정확한 세팅법 · 무릎 보호 루틴</p>
+            </div>
+            <button onclick="AppActions.closeGuideModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold shrink-0">✕</button>
+          </div>
+
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mb-3 pb-1">
+            ${[
+              { id: 'all', label: '전체 26종' },
+              { id: 'routines', label: '🛡️ 무릎원칙·루틴표' },
+              { id: '1', label: '🦵 하체 (8)' },
+              { id: '2', label: '🦅 등 (3)' },
+              { id: '3', label: '💥 가슴 (5)' },
+              { id: '4', label: '🔱 어깨·팔·복근 (5)' },
+              { id: '5', label: '🏋️ 프리웨이트·케이블 (5)' }
+            ].map((tab) => `
+              <button onclick="AppActions.setCatalogSection('${tab.id}')" class="cat-tab ${sec === tab.id ? 'active' : ''}" style="padding: 6px 11px; font-size: 12px;">
+                ${tab.label}
+              </button>
+            `).join('')}
+          </div>
+
+          ${catalogBody}
         </div>
       </div>
     `;
@@ -1439,7 +1907,27 @@
       }
     });
 
-    const filteredExercises = appData.exercises.filter((ex) => {
+    // Visible exercises on this date (hide archived office_workout unless recorded on this historical date)
+    const visibleExercises = appData.exercises.filter((ex) => !ex.archived || Boolean(dayObj.r[ex.id]));
+    const gymGuide = appData.gymGuide || window.INITIAL_WORKOUT_DATA?.gymGuide || {};
+    const routinesList = gymGuide.routines || [];
+    const selectedRoutineObj = routinesList.find((r) => r.id === activeRoutineFilter) || null;
+    const routineStepMap = {};
+    if (selectedRoutineObj) {
+      selectedRoutineObj.steps.forEach((st) => {
+        routineStepMap[st.exId] = st;
+      });
+    }
+
+    let filteredExercises = visibleExercises.filter((ex) => {
+      if (selectedRoutineObj) {
+        return Boolean(routineStepMap[ex.id]);
+      }
+      if (activeRoutineFilter === 'regular') {
+        if (ex.id === 'office_pushup' || ex.id === 'office_squat' || ex.id === 'running') return true;
+        const prInfo = getExercisePR(ex.id);
+        return prInfo && prInfo.doneDays > 0;
+      }
       if (activeCategory === 'all') return true;
       if (activeCategory === 'done') {
         const p = parseWorkoutCell(dayObj.r[ex.id], ex.type, ex.id);
@@ -1447,6 +1935,12 @@
       }
       return ex.category === activeCategory;
     });
+
+    if (selectedRoutineObj) {
+      filteredExercises = [...filteredExercises].sort(
+        (a, b) => (routineStepMap[a.id]?.order ?? 99) - (routineStepMap[b.id]?.order ?? 99)
+      );
+    }
 
     const quickTags = ['휴식', '하체 휴식', '상체 휴식', '단백질보충', '무릎통증', '허리통증', '감기', '출장', '여행'];
 
@@ -1553,22 +2047,70 @@
         </div>
       </div>
 
+      <!-- Recommended Routine & Gym Guide Bar -->
+      <div class="mb-2.5">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xs font-extrabold text-indigo-300">🛡️ 추천 루틴 · 기구 가이드</span>
+          <div class="flex items-center gap-1.5">
+            <button onclick="AppActions.openGymCatalog('routines')" class="text-[11px] font-extrabold px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+              무릎보호 원칙·루틴표
+            </button>
+            <button onclick="AppActions.openGymCatalog('all')" class="text-[11px] font-extrabold px-2 py-0.5 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/35">
+              📸 26종 기구도감
+            </button>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          <button onclick="AppActions.setRoutineFilter('none')" class="routine-chip ${activeRoutineFilter === 'none' ? 'active' : ''}">
+            전체 기구
+          </button>
+          <button onclick="AppActions.setRoutineFilter('regular')" class="routine-chip ${activeRoutineFilter === 'regular' ? 'active' : ''}">
+            ⭐ 내 주력종목
+          </button>
+          ${routinesList.map((rt) => `
+            <button onclick="AppActions.setRoutineFilter('${rt.id}')" class="routine-chip ${activeRoutineFilter === rt.id ? 'active' : ''}">
+              ${rt.shortLabel}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      ${selectedRoutineObj ? `
+        <div class="card-glass p-3.5 mb-3 border border-indigo-500/45 bg-indigo-950/25">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="text-sm font-black text-white break-keep">${selectedRoutineObj.title}</div>
+              <div class="text-xs text-cyan-300 font-semibold mt-0.5">${selectedRoutineObj.target}</div>
+            </div>
+            <button onclick="AppActions.setRoutineFilter('none')" class="text-xs text-slate-400 px-2 py-0.5 rounded bg-slate-800 shrink-0">해제 ✕</button>
+          </div>
+          <div class="text-xs text-emerald-300 font-semibold mt-2 pt-2 border-t border-slate-800/80 break-keep">
+            🛡️ ${selectedRoutineObj.tips}
+          </div>
+        </div>
+      ` : ''}
+
       <!-- Category Filter Tabs -->
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mb-3">
         ${[
-          { id: 'all', label: `전체 (${appData.exercises.length})` },
-          { id: 'lower', label: `🦵 하체 (${appData.exercises.filter((e) => e.category === 'lower').length})` },
-          { id: 'upper', label: `💪 상체 (${appData.exercises.filter((e) => e.category === 'upper').length})` },
-          { id: 'cardio', label: `🏃 유산소·일상 (${appData.exercises.filter((e) => e.category === 'cardio').length})` },
+          { id: 'all', label: `전체 (${visibleExercises.length})` },
+          { id: 'lower', label: `🦵 하체 (${visibleExercises.filter((e) => e.category === 'lower').length})` },
+          { id: 'upper', label: `💪 상체 (${visibleExercises.filter((e) => e.category === 'upper').length})` },
+          { id: 'cardio', label: `🏃 유산소·회사 (${visibleExercises.filter((e) => e.category === 'cardio').length})` },
           { id: 'done', label: `✓ 완료 (${doneCount})` }
         ].map((c) => `
-          <button onclick="AppActions.setCategory('${c.id}')" class="cat-tab ${activeCategory === c.id ? 'active' : ''}">
+          <button onclick="AppActions.setCategory('${c.id}')" class="cat-tab ${activeRoutineFilter === 'none' && activeCategory === c.id ? 'active' : ''}">
             ${c.label}
           </button>
         `).join('')}
       </div>
 
-      <!-- Exercise Cards List -->
+      <div class="text-[11px] text-slate-400 mb-2 px-1 flex items-center justify-between">
+        <span>💡 <b>장비명</b>을 터치하면 <b>실물 사진·세팅법·팁</b>이 열립니다</span>
+        <span>표시 <b>${filteredExercises.length}</b>종</span>
+      </div>
+
+      <!-- Exercise Cards List (2-Row Full-Name Layout without Truncation) -->
       <div class="space-y-2.5 pb-6">
         ${filteredExercises.map((ex) => {
           const raw = dayObj.r[ex.id] || '';
@@ -1576,6 +2118,8 @@
           const preset = getLatestPresetForExercise(ex.id, shiftDate(selectedDate, -1));
           const pr = getExercisePR(ex.id);
           const status = parsed ? parsed.status : 'none';
+          const hasGuide = Boolean(ex.guide || ex.equipNo);
+          const routineStepInfo = routineStepMap[ex.id] || null;
 
           let statusBadge = '';
           if (status === 'done') {
@@ -1587,42 +2131,57 @@
           } else if (status === 'skip') {
             statusBadge = `<div class="ex-result-badge skip">✕ ${parsed.display}</div>`;
           } else {
-            statusBadge = `<div class="flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[11px] font-bold">미입력</span><span class="text-xs text-slate-400">직전: <span class="text-slate-300 font-semibold">${preset}</span></span></div>`;
+            statusBadge = `<div class="flex items-center gap-1.5 flex-wrap"><span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[11px] font-bold">미입력</span><span class="text-xs text-slate-400">직전: <span class="text-slate-300 font-semibold">${preset}</span></span></div>`;
           }
 
           return `
             <div class="ex-card ${status}">
-              <div class="flex items-center gap-3 flex-1 min-w-0 cursor-pointer" onclick="AppActions.openExerciseModal('${ex.id}')">
+              <!-- Top Row: Full Equipment Name (Tap to view Usage Guide & Photo) -->
+              <div class="flex items-start gap-2.5 w-full cursor-pointer" onclick="AppActions.openExerciseGuide('${ex.id}')">
                 <div class="ex-icon-big ${status === 'done' ? 'done' : ''}">
                   <span>${ex.icon}</span>
                 </div>
                 <div class="flex-1 min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="font-extrabold text-base text-white truncate">${ex.name}</span>
+                    ${ex.equipNo ? `<span class="equip-no-badge">#${ex.equipNo}</span>` : ''}
+                    <span class="ex-full-title">${ex.name}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 flex-wrap mt-1">
                     <span class="part-badge ${ex.category}">${ex.part}</span>
                     ${pr.maxW ? `<span class="pr-mini-badge">PR ${pr.maxW}kg</span>` : ''}
                     ${ex.type === 'cardio_dist' && (pr.maxDistKm > 0 || pr.maxMinutes > 0) ? `<span class="pr-mini-badge">최고 ${pr.maxDistKm}km·${pr.maxMinutes}분</span>` : ''}
-                  </div>
-                  <div class="mt-1">
-                    ${statusBadge}
+                    ${(ex.type === 'multi_reps' || ex.type === 'reps') && pr.maxTotalReps > 0 ? `<span class="pr-mini-badge">최고 ${pr.maxTotalReps}회</span>` : ''}
+                    ${hasGuide ? `<span class="guide-hint-pill">📖 사용법·팁</span>` : ''}
                   </div>
                 </div>
               </div>
 
-              <!-- Big Action Buttons -->
-              <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                ${status === 'done' ? `
-                  <button onclick="AppActions.openExerciseModal('${ex.id}')" class="big-action-btn edit" title="세트 수정">
-                    ✓ 완료·수정
-                  </button>
-                ` : `
-                  <button onclick="AppActions.quickSetRest('${ex.id}')" class="big-action-btn rest-btn ${status === 'rest' ? 'active' : ''}" title="휴식 표시">
-                    휴식
-                  </button>
-                  <button onclick="AppActions.quickToggleDone('${ex.id}')" class="big-action-btn o-btn" title="${ex.type === 'cardio_dist' ? '시간 및 거리 입력' : '클릭 시 직전 세트로 완료 입력'}">
-                    ${ex.type === 'cardio_dist' ? '○ 시간·거리' : '○ 완료입력'}
-                  </button>
-                `}
+              ${routineStepInfo ? `
+                <div class="routine-step-banner">
+                  <span class="font-black text-cyan-300">${routineStepInfo.order === 0 ? '웜업' : `${routineStepInfo.order}순서`}</span>
+                  <span class="text-slate-200 font-semibold">${routineStepInfo.guideSet}</span>
+                </div>
+              ` : ''}
+
+              <!-- Bottom Row: Current Record Status (Tap to open Set Modal) + Action Buttons -->
+              <div class="flex items-center justify-between gap-2 mt-2.5 pt-2.5 border-t border-slate-800/80">
+                <div class="flex-1 min-w-0 cursor-pointer" onclick="AppActions.openExerciseModal('${ex.id}')">
+                  ${statusBadge}
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${status === 'done' ? `
+                    <button onclick="AppActions.openExerciseModal('${ex.id}')" class="big-action-btn edit" title="세트 수정">
+                      ✓ 완료·수정
+                    </button>
+                  ` : `
+                    <button onclick="AppActions.quickSetRest('${ex.id}')" class="big-action-btn rest-btn ${status === 'rest' ? 'active' : ''}" title="휴식 표시">
+                      휴식
+                    </button>
+                    <button onclick="AppActions.quickToggleDone('${ex.id}')" class="big-action-btn o-btn" title="${ex.type === 'cardio_dist' ? '시간 및 거리 입력' : '클릭 시 직전 세트로 완료 입력'}">
+                      ${ex.type === 'cardio_dist' ? '○ 시간·거리' : '○ 완료입력'}
+                    </button>
+                  `}
+                </div>
               </div>
             </div>
           `;
@@ -1892,9 +2451,9 @@
           <div class="text-xs font-bold text-slate-400 mb-2">운동 종목 선택 (클릭 시 상세 성장 그래프 표시)</div>
           <div class="flex flex-wrap gap-1.5">
             ${appData.exercises.map((ex) => `
-              <button onclick="AppActions.setSelectedExercise('${ex.id}')" class="ex-select-pill ${selEx.id === ex.id ? 'active' : ''}">
+              <button onclick="AppActions.setSelectedExercise('${ex.id}')" class="ex-select-pill ${selEx.id === ex.id ? 'active' : ''}" style="text-align:left;">
                 <span>${ex.icon}</span>
-                <span>${ex.shortName}</span>
+                <span class="break-keep">${ex.name}</span>
               </button>
             `).join('')}
           </div>
@@ -1902,15 +2461,15 @@
 
         <!-- Selected Exercise Growth Chart -->
         <div class="card-glass p-4 mb-3.5">
-          <div class="flex items-center justify-between mb-3">
-            <div class="flex items-center gap-2.5">
-              <div class="ex-icon-box">${selEx.icon}</div>
-              <div>
-                <h3 class="text-base font-extrabold text-white">${selEx.name}</h3>
-                <p class="text-xs text-slate-400">${selEx.part} · 총 ${pr.doneDays}회(일) 수행 ${selEx.type === 'cardio_dist' ? `· 누적 ${pr.totalDistKm}km / ${pr.totalMinutes}분` : ''}</p>
+          <div class="flex items-start justify-between gap-2 mb-3">
+            <div class="flex items-start gap-2.5 flex-1 min-w-0">
+              <div class="ex-icon-box shrink-0">${selEx.icon}</div>
+              <div class="min-w-0">
+                <h3 class="text-base font-extrabold text-white leading-snug break-keep">${selEx.name}</h3>
+                <p class="text-xs text-slate-400 mt-0.5">${selEx.part} · 총 ${pr.doneDays}회(일) 수행 ${selEx.type === 'cardio_dist' ? `· 누적 ${pr.totalDistKm}km / ${pr.totalMinutes}분` : ((selEx.type === 'multi_reps' || selEx.type === 'reps') && pr.sumTotalReps ? `· 누적 ${pr.sumTotalReps.toLocaleString()}회` : '')}</p>
               </div>
             </div>
-            <div class="text-right">
+            <div class="text-right shrink-0">
               ${selEx.type === 'weight' ? `
                 <div class="text-xs text-slate-400">최고 중량 / 추정 1RM</div>
                 <div class="text-base font-black text-emerald-400">${selEx.id === 'dipping' && pr.hasBodyweightDip ? '무부하(맨몸) 성공!' : `${pr.maxW}kg`} <span class="text-xs text-cyan-400 font-bold">${est1RM ? `(1RM ~${est1RM}kg)` : ''}</span></div>
@@ -1920,6 +2479,9 @@
               ` : selEx.type === 'cardio_dist' ? `
                 <div class="text-xs text-slate-400">최고 거리 / 최장 시간</div>
                 <div class="text-base font-black text-emerald-400">${pr.maxDistKm || 0}km <span class="text-xs text-cyan-400 font-bold">/ ${pr.maxMinutes || 0}분</span></div>
+              ` : (selEx.type === 'multi_reps' || selEx.type === 'reps') ? `
+                <div class="text-xs text-slate-400">1일 최고 횟수</div>
+                <div class="text-base font-black text-emerald-400">${pr.maxTotalReps || 0}회</div>
               ` : ''}
             </div>
           </div>
@@ -1928,23 +2490,23 @@
           </div>
         </div>
 
-        <!-- All 20 Exercises PR & Progression Table -->
+        <!-- All Exercises PR & Progression Table (No Truncation) -->
         <div class="card-glass p-4 mb-6">
-          <h3 class="text-base font-extrabold text-white mb-3">🏆 ${appData.exercises.length}개 전 종목 누적 수행일 & 최고 기록(PR) 요약</h3>
+          <h3 class="text-base font-extrabold text-white mb-3">🏆 전 종목 누적 수행일 & 최고 기록(PR) 요약</h3>
           <div class="space-y-2">
             ${appData.exercises.map((ex) => {
               const pInfo = getExercisePR(ex.id);
               const latestPreset = getLatestPresetForExercise(ex.id);
               return `
-                <div onclick="AppActions.setSelectedExercise('${ex.id}')" class="p-2.5 rounded-xl bg-slate-900/75 border ${selEx.id === ex.id ? 'border-emerald-500/60' : 'border-slate-800'} flex items-center justify-between cursor-pointer">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="text-xl">${ex.icon}</span>
-                    <div class="min-w-0">
-                      <div class="text-sm font-bold text-white truncate">${ex.name}</div>
-                      <div class="text-xs text-slate-400">${ex.part} · 최근 <b class="text-slate-200">${latestPreset}</b></div>
+                <div onclick="AppActions.setSelectedExercise('${ex.id}')" class="p-2.5 rounded-xl bg-slate-900/75 border ${selEx.id === ex.id ? 'border-emerald-500/60' : 'border-slate-800'} flex items-start justify-between gap-2 cursor-pointer">
+                  <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                    <span class="text-xl shrink-0">${ex.icon}</span>
+                    <div class="min-w-0 flex-1">
+                      <div class="text-sm font-bold text-white leading-snug break-keep">${ex.equipNo ? `<span class="text-cyan-400 mr-1">#${ex.equipNo}</span>` : ''}${ex.name}</div>
+                      <div class="text-xs text-slate-400 mt-0.5 break-keep">${ex.part} · 최근 <b class="text-slate-200">${latestPreset}</b></div>
                     </div>
                   </div>
-                  <div class="text-right shrink-0 ml-2">
+                  <div class="text-right shrink-0 ml-1">
                     <div class="text-sm font-extrabold text-emerald-400">
                       ${ex.id === 'dipping' && pInfo.hasBodyweightDip
                         ? '무부하 달성'
@@ -1952,9 +2514,11 @@
                             ? `PR ${pInfo.maxW}kg`
                             : (ex.type === 'cardio_dist'
                                 ? (pInfo.maxDistKm || pInfo.maxMinutes ? `최고 ${pInfo.maxDistKm}km · ${pInfo.maxMinutes}분` : `누적 ${pInfo.doneDays}일`)
-                                : (pInfo.maxSec ? `최고 ${pInfo.maxSec}초` : '꾸준함')))}
+                                : ((ex.type === 'multi_reps' || ex.type === 'reps') && pInfo.maxTotalReps
+                                    ? `최고 ${pInfo.maxTotalReps}회`
+                                    : (pInfo.maxSec ? `최고 ${pInfo.maxSec}초` : (pInfo.doneDays > 0 ? '꾸준함' : '신규')))))}
                     </div>
-                    <div class="text-xs text-slate-400">총 ${pInfo.doneDays}일 수행${ex.type === 'cardio_dist' && pInfo.totalDistKm ? ` · 총 ${pInfo.totalDistKm}km` : ''}</div>
+                    <div class="text-xs text-slate-400">총 ${pInfo.doneDays}일 수행${ex.type === 'cardio_dist' && pInfo.totalDistKm ? ` · ${pInfo.totalDistKm}km` : ((ex.type === 'multi_reps' || ex.type === 'reps') && pInfo.sumTotalReps ? ` · 총 ${pInfo.sumTotalReps.toLocaleString()}회` : '')}</div>
                   </div>
                 </div>
               `;
@@ -2009,17 +2573,17 @@
           </div>
           <div class="grid grid-cols-3 gap-2 text-center">
             <div class="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
-              <div class="text-xs text-emerald-300 font-bold">🦵 하체 6종</div>
+              <div class="text-xs text-emerald-300 font-bold">🦵 하체 (${appData.exercises.filter((e) => !e.archived && e.category === 'lower').length}종)</div>
               <div class="text-lg font-black text-white">${((lowerCount / totalExecs) * 100).toFixed(1)}%</div>
               <div class="text-xs text-slate-400">${lowerCount.toLocaleString()}회</div>
             </div>
             <div class="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30">
-              <div class="text-xs text-cyan-300 font-bold">💪 상체 8종</div>
+              <div class="text-xs text-cyan-300 font-bold">💪 상체 (${appData.exercises.filter((e) => !e.archived && e.category === 'upper').length}종)</div>
               <div class="text-lg font-black text-white">${((upperCount / totalExecs) * 100).toFixed(1)}%</div>
               <div class="text-xs text-slate-400">${upperCount.toLocaleString()}회</div>
             </div>
             <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30">
-              <div class="text-xs text-amber-300 font-bold">🏃 유산소·코어</div>
+              <div class="text-xs text-amber-300 font-bold">🏃 유산소·회사</div>
               <div class="text-lg font-black text-white">${((cardioCount / totalExecs) * 100).toFixed(1)}%</div>
               <div class="text-xs text-slate-400">${cardioCount.toLocaleString()}회</div>
             </div>
@@ -2048,7 +2612,7 @@
 
         <!-- Monthly Workout Attendance Chart -->
         <div class="card-glass p-4 mb-3.5">
-          <h3 class="text-base font-extrabold text-white mb-2">🗓️ 월별 운동 수행 일수 추이 (24.03 ~ 26.10)</h3>
+          <h3 class="text-base font-extrabold text-white mb-2">🗓️ 월별 운동 수행 일수 추이 (24.03 ~ 현재)</h3>
           <div class="chart-box">
             <canvas id="monthlyHabitCanvas" height="190"></canvas>
           </div>
@@ -2238,14 +2802,14 @@
         </div>
 
         ${doneExercisesOnSelected.length > 0 ? `
-          <div class="grid grid-cols-2 gap-2 mb-2">
+          <div class="space-y-1.5 mb-2">
             ${doneExercisesOnSelected.map(({ ex, p }) => `
-              <div class="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2">
-                <span class="text-lg">${ex.icon}</span>
-                <div class="min-w-0">
-                  <div class="text-xs font-bold text-white truncate">${ex.shortName}</div>
-                  <div class="text-xs text-emerald-300 font-semibold truncate">${p.display}</div>
+              <div onclick="AppActions.openExerciseGuide('${ex.id}')" class="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 cursor-pointer">
+                <div class="flex items-center gap-2 min-w-0 flex-1">
+                  <span class="text-lg shrink-0">${ex.icon}</span>
+                  <span class="text-xs font-extrabold text-white leading-snug break-keep">${ex.name}</span>
                 </div>
+                <span class="text-xs text-emerald-300 font-extrabold shrink-0">${p.display}</span>
               </div>
             `).join('')}
           </div>
@@ -2361,6 +2925,7 @@
             </select>
             <select id="new-ex-type" class="px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs">
               <option value="weight">무게(kg) × 횟수</option>
+              <option value="multi_reps">다중 세트 횟수 (예: 50/30/50)</option>
               <option value="cardio_dist">시간(분) · 거리(km)</option>
               <option value="reps">반복횟수 × 세트</option>
               <option value="time">시간(초) 기록</option>
@@ -2692,6 +3257,8 @@
             else return;
           } else if (ex.type === 'time') {
             val = p.totalSec || 0;
+          } else if (ex.type === 'multi_reps') {
+            val = p.totalReps || 190;
           } else if (ex.type === 'reps') {
             val = p.totalReps || 30;
           } else if (ex.type === 'stairs') {
@@ -2804,8 +3371,12 @@
       ctx.fillStyle = '#94a3b8';
       ctx.font = '10px sans-serif';
       ctx.fillText('24.03', padL, height - 6);
-      ctx.fillText('25.06', padL + plotW * 0.48, height - 6);
-      ctx.fillText('26.10', width - padR - 30, height - 6);
+      if (keys.length > 2) {
+        const midYm = keys[Math.floor(keys.length / 2)].slice(2).replace('-', '.');
+        ctx.fillText(midYm, padL + plotW * 0.46, height - 6);
+      }
+      const lastYm = keys.length ? keys[keys.length - 1].slice(2).replace('-', '.') : '26.12';
+      ctx.fillText(lastYm, width - padR - 30, height - 6);
     }
   }
 
@@ -2837,10 +3408,10 @@
   window.addEventListener('DOMContentLoaded', () => {
     loadData();
     renderApp();
-    if (!localStorage.getItem('s24_cardio_running_added_20261024e')) {
-      localStorage.setItem('s24_cardio_running_added_20261024e', '1');
+    if (!localStorage.getItem('s24_apt_gym_26_guide_20261219a')) {
+      localStorage.setItem('s24_apt_gym_26_guide_20261219a', '1');
       setTimeout(() => {
-        showToast('✓ 러닝머신 경사걷기 & 뛰기 시간·거리 기능 반영 완료!');
+        showToast('✓ 우리 아파트 헬스장 26종 기구 가이드 & 회사 루틴 업데이트 완료!');
       }, 350);
     }
     window.addEventListener('resize', () => {
