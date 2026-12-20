@@ -65,7 +65,10 @@
           const customLegCurlIds = (appData.exercises || [])
             .filter((e) => !seedIds.has(e.id) && (e.name.includes('레그 컬') || e.name.includes('레그컬') || e.name.includes('무릎 구부리기')))
             .map((e) => e.id);
-          if ((customLegPressIds.length > 0 || customRunningIds.length > 0 || customLegCurlIds.length > 0) && appData.days) {
+          const customCalfIds = (appData.exercises || [])
+            .filter((e) => !seedIds.has(e.id) && (e.id === 'standing_calf_raise' || e.name.includes('카프 레이즈') || e.name.includes('카프레이즈')))
+            .map((e) => e.id);
+          if ((customLegPressIds.length > 0 || customRunningIds.length > 0 || customLegCurlIds.length > 0 || customCalfIds.length > 0) && appData.days) {
             for (const dayVal of Object.values(appData.days)) {
               if (dayVal && dayVal.r) {
                 for (const cid of customLegPressIds) {
@@ -83,15 +86,23 @@
                     dayVal.r['leg_curl'] = dayVal.r[cid];
                   }
                 }
+                for (const cid of customCalfIds) {
+                  if (dayVal.r[cid] && !dayVal.r['reverse_v_squat']) {
+                    dayVal.r['reverse_v_squat'] = dayVal.r[cid];
+                  }
+                  delete dayVal.r[cid];
+                }
               }
             }
           }
           const customExercises = (appData.exercises || []).filter(
             (e) =>
               !seedIds.has(e.id) &&
+              e.id !== 'standing_calf_raise' &&
               !customLegPressIds.includes(e.id) &&
               !customRunningIds.includes(e.id) &&
-              !customLegCurlIds.includes(e.id)
+              !customLegCurlIds.includes(e.id) &&
+              !customCalfIds.includes(e.id)
           );
           appData.exercises = [...seedExercises, ...customExercises];
 
@@ -161,6 +172,96 @@
     if (navigator.vibrate) {
       try { navigator.vibrate(ms); } catch (e) {}
     }
+  }
+
+  // Per-exercise reps per set (레그 익스텐션 = 세트당 5회, 나머지 웨이트 기본 10회)
+  function getRepsPerSet(exId) {
+    if (exId === 'leg_extension') return 5;
+    const ex = appData?.exercises?.find((e) => e.id === exId);
+    if (ex && ex.repsPerSet) return ex.repsPerSet;
+    return appData?.defaultRepsPerSet || 10;
+  }
+
+  // Korean Weekends & Public Holidays (2024~2031 KASI-verified + Fixed Solar & Substitute Holidays)
+  const OFFICE_REST_EX_IDS = new Set(['office_pushup', 'office_squat', 'office_stairs']);
+  const KR_FIXED_SOLAR_HOLIDAYS = {
+    '01-01': '신정',
+    '03-01': '삼일절',
+    '05-01': '근로자의 날',
+    '05-05': '어린이날',
+    '06-06': '현충일',
+    '08-15': '광복절',
+    '10-03': '개천절',
+    '10-09': '한글날',
+    '12-25': '성탄절'
+  };
+  const KR_SUB_ELIGIBLE_SOLAR = ['03-01', '05-05', '08-15', '10-03', '10-09', '12-25'];
+  const KR_SPECIAL_HOLIDAYS = {
+    // 2024
+    '2024-02-09': '설날 연휴', '2024-02-10': '설날', '2024-02-11': '설날 연휴', '2024-02-12': '설날 대체공휴일',
+    '2024-04-10': '국회의원 선거일', '2024-05-06': '어린이날 대체공휴일', '2024-05-15': '부처님오신날',
+    '2024-09-16': '추석 연휴', '2024-09-17': '추석', '2024-09-18': '추석 연휴', '2024-10-01': '국군의 날 임시공휴일',
+    // 2025
+    '2025-01-27': '설날 임시공휴일', '2025-01-28': '설날 연휴', '2025-01-29': '설날', '2025-01-30': '설날 연휴',
+    '2025-03-03': '삼일절 대체공휴일', '2025-05-05': '어린이날·부처님오신날', '2025-05-06': '대체공휴일',
+    '2025-06-03': '대통령 선거일',
+    '2025-10-05': '추석 연휴', '2025-10-06': '추석', '2025-10-07': '추석 연휴', '2025-10-08': '추석 대체공휴일',
+    // 2026
+    '2026-02-16': '설날 연휴', '2026-02-17': '설날', '2026-02-18': '설날 연휴',
+    '2026-03-02': '삼일절 대체공휴일', '2026-05-24': '부처님오신날', '2026-05-25': '부처님오신날 대체공휴일',
+    '2026-06-03': '지방선거일', '2026-08-17': '광복절 대체공휴일',
+    '2026-09-24': '추석 연휴', '2026-09-25': '추석', '2026-09-26': '추석 연휴', '2026-10-05': '개천절 대체공휴일',
+    // 2027
+    '2027-02-06': '설날 연휴', '2027-02-07': '설날', '2027-02-08': '설날 연휴', '2027-02-09': '설날 대체공휴일',
+    '2027-05-13': '부처님오신날', '2027-08-16': '광복절 대체공휴일',
+    '2027-09-14': '추석 연휴', '2027-09-15': '추석', '2027-09-16': '추석 연휴',
+    '2027-10-04': '개천절 대체공휴일', '2027-10-11': '한글날 대체공휴일', '2027-12-27': '성탄절 대체공휴일',
+    // 2028
+    '2028-01-26': '설날 연휴', '2028-01-27': '설날', '2028-01-28': '설날 연휴',
+    '2028-04-12': '국회의원 선거일', '2028-05-02': '부처님오신날',
+    '2028-10-02': '추석 연휴', '2028-10-03': '추석·개천절', '2028-10-04': '추석 연휴', '2028-10-05': '대체공휴일',
+    // 2029
+    '2029-02-12': '설날 연휴', '2029-02-13': '설날', '2029-02-14': '설날 연휴',
+    '2029-05-07': '어린이날 대체공휴일', '2029-05-20': '부처님오신날', '2029-05-21': '부처님오신날 대체공휴일',
+    '2029-09-21': '추석 연휴', '2029-09-22': '추석', '2029-09-23': '추석 연휴', '2029-09-24': '추석 대체공휴일',
+    // 2030
+    '2030-02-02': '설날 연휴', '2030-02-03': '설날', '2030-02-04': '설날 연휴', '2030-02-05': '설날 대체공휴일',
+    '2030-05-06': '어린이날 대체공휴일', '2030-05-09': '부처님오신날', '2030-06-12': '지방선거일',
+    '2030-09-11': '추석 연휴', '2030-09-12': '추석', '2030-09-13': '추석 연휴',
+    // 2031
+    '2031-01-22': '설날 연휴', '2031-01-23': '설날', '2031-01-24': '설날 연휴',
+    '2031-03-03': '삼일절 대체공휴일', '2031-05-28': '부처님오신날',
+    '2031-09-30': '추석 연휴', '2031-10-01': '추석', '2031-10-02': '추석 연휴'
+  };
+
+  function getKoreanHolidayInfo(dateStr) {
+    if (!dateStr) return { isOffDay: false, isWeekend: false, isHoliday: false, label: '', dow: 1 };
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const dow = dt.getDay();
+    const mmdd = dateStr.slice(5);
+
+    let holidayName = KR_SPECIAL_HOLIDAYS[dateStr] || KR_FIXED_SOLAR_HOLIDAYS[mmdd] || '';
+
+    // Generic solar substitute holiday fallback for Mondays (if a solar statutory holiday fell on Sat/Sun)
+    if (!holidayName && dow === 1) {
+      for (const delta of [-1, -2]) {
+        const prevDt = new Date(y, m - 1, d + delta);
+        if (prevDt.getFullYear() === y) {
+          const pMmdd = `${String(prevDt.getMonth() + 1).padStart(2, '0')}-${String(prevDt.getDate()).padStart(2, '0')}`;
+          if (KR_SUB_ELIGIBLE_SOLAR.includes(pMmdd)) {
+            holidayName = `${KR_FIXED_SOLAR_HOLIDAYS[pMmdd]} 대체공휴일`;
+            break;
+          }
+        }
+      }
+    }
+
+    const isWeekend = dow === 0 || dow === 6;
+    const isHoliday = Boolean(holidayName);
+    const isOffDay = isWeekend || isHoliday;
+    const label = holidayName || (dow === 0 ? '일요일' : (dow === 6 ? '토요일' : ''));
+    return { isOffDay, isWeekend, isHoliday, label, dow };
   }
 
   // Cell Parser (matches Python validation 100%)
@@ -388,6 +489,7 @@
     }
 
     // Weight Exercises
+    const repsPerSet = getRepsPerSet(exId);
     if (s === 'O') {
       return { status: 'done', maxWeight: null, sets: 3, volume: 0, items: [], raw: s, display: '완료 (O)' };
     }
@@ -414,7 +516,7 @@
         status: 'done',
         maxWeight: w,
         sets: 3,
-        volume: w ? w * 3 * 10 : 0,
+        volume: w ? w * 3 * repsPerSet : 0,
         items: [{ w: w || 0, c: 3, tag: '' }],
         raw: s,
         display: w ? `${w}kg · 3회` : '3세트 완료'
@@ -426,7 +528,7 @@
         status: 'done',
         maxWeight: 25,
         sets: 4,
-        volume: (25 * 2 + 20 * 2) * 10,
+        volume: (25 * 2 + 20 * 2) * repsPerSet,
         items: [{ w: 25, c: 2, tag: 'R' }, { w: 20, c: 2, tag: 'R' }],
         raw: s,
         display: 'R 25kg 2회, 20kg 2회'
@@ -454,7 +556,7 @@
           const wVal = nums[0];
           const cVal = nums[1];
           if ((exId === 'hip_abduction' || exId === 'leg_press_machine') && cVal >= 20) {
-            items.push({ w: wVal, c: Math.round(cVal / 10), reps: cVal, tag });
+            items.push({ w: wVal, c: Math.round(cVal / repsPerSet), reps: cVal, tag });
           } else {
             items.push({ w: wVal, c: cVal, tag });
           }
@@ -465,10 +567,12 @@
     if (items.length > 0) {
       const maxWeight = Math.max(...items.map((i) => i.w));
       const sets = items.reduce((acc, i) => acc + i.c, 0);
-      const volume = items.reduce((acc, i) => acc + i.w * i.c * 10, 0);
+      const volume = items.reduce((acc, i) => acc + (i.reps ? i.w * i.reps : i.w * i.c * repsPerSet), 0);
       const disp = items.map((i) => {
         const prefix = i.tag ? `${i.tag} ` : '';
-        return i.reps ? `${prefix}${i.w}kg ${i.reps}회` : `${prefix}${i.w}kg ${i.c}회`;
+        if (i.reps) return `${prefix}${i.w}kg ${i.reps}회`;
+        if (repsPerSet !== 10) return `${prefix}${i.w}kg ${i.c}세트(세트당 ${repsPerSet}회)`;
+        return `${prefix}${i.w}kg ${i.c}회`;
       }).join(', ');
       return {
         status: 'done',
@@ -612,6 +716,21 @@
     }
     if (!appData.days[dateStr].r) appData.days[dateStr].r = {};
     if (!appData.days[dateStr].t) appData.days[dateStr].t = [];
+
+    // Default office workouts (회사 경사푸시업, 회사 스쿼트, 회사계단) to '휴식' on weekends & Korean public holidays
+    const holInfo = getKoreanHolidayInfo(dateStr);
+    if (holInfo.isOffDay) {
+      let autoRestAdded = false;
+      for (const oid of OFFICE_REST_EX_IDS) {
+        if (appData.days[dateStr].r[oid] === undefined) {
+          appData.days[dateStr].r[oid] = '휴식';
+          autoRestAdded = true;
+        }
+      }
+      if (autoRestAdded) {
+        saveData();
+      }
+    }
     return appData.days[dateStr];
   }
 
@@ -823,7 +942,11 @@
       vibrate(12);
       const dayObj = ensureDayObject(selectedDate);
       if (dayObj.r[exId] === '휴식') {
-        delete dayObj.r[exId];
+        if (OFFICE_REST_EX_IDS.has(exId) && getKoreanHolidayInfo(selectedDate).isOffDay) {
+          dayObj.r[exId] = '';
+        } else {
+          delete dayObj.r[exId];
+        }
       } else {
         dayObj.r[exId] = '휴식';
       }
@@ -1105,7 +1228,11 @@
       const ex = appData.exercises.find((e) => e.id === editingExerciseId);
       const dayObj = ensureDayObject(selectedDate);
       if (!rawStr) {
-        delete dayObj.r[editingExerciseId];
+        if (OFFICE_REST_EX_IDS.has(editingExerciseId) && getKoreanHolidayInfo(selectedDate).isOffDay) {
+          dayObj.r[editingExerciseId] = '';
+        } else {
+          delete dayObj.r[editingExerciseId];
+        }
         showToast(`${ex.shortName} 기록 삭제됨`);
       } else {
         dayObj.r[editingExerciseId] = rawStr;
@@ -1416,7 +1543,7 @@
                   </div>
                 </div>
                 <div class="stepper-card">
-                  <div class="text-xs text-slate-400 mb-1">횟수 / 세트 (세트당 10회)</div>
+                  <div class="text-xs text-slate-400 mb-1">세트 수 (세트당 ${getRepsPerSet(ex.id)}회)</div>
                   <div class="flex items-center justify-between">
                     <button onclick="AppActions.modalAdjustSets(${idx}, -1)" class="step-btn">-1</button>
                     <span class="text-xl font-black text-emerald-400">${it.c}<small class="text-xs font-normal text-slate-400">회</small></span>
@@ -1718,12 +1845,12 @@
 
               <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
                 <div class="text-xs font-extrabold text-cyan-400 mb-1">⚙️ 기구 세팅법</div>
-                <div class="text-sm text-slate-200 leading-relaxed break-keep">${guide.setting}</div>
+                <div class="text-sm text-slate-200 leading-relaxed break-keep whitespace-pre-line">${guide.setting}</div>
               </div>
 
               <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
                 <div class="text-xs font-extrabold text-emerald-400 mb-1">🏋️ 정확한 동작</div>
-                <div class="text-sm text-slate-200 leading-relaxed break-keep">${guide.action}</div>
+                <div class="text-sm text-slate-200 leading-relaxed break-keep whitespace-pre-line">${guide.action}</div>
               </div>
 
               <div class="p-3.5 rounded-2xl ${isKneeTip ? 'bg-emerald-500/15 border border-emerald-500/45' : 'bg-amber-500/15 border border-amber-500/45'}">
@@ -1968,18 +2095,25 @@
       `;
     }
 
+    const holInfo = getKoreanHolidayInfo(selectedDate);
+
     return `
       <!-- Date Selector Bar -->
       <div class="card-glass p-3.5 mb-3.5">
         <div class="flex items-center justify-between">
           <button onclick="AppActions.shiftSelectedDate(-1)" class="nav-arrow-btn" aria-label="이전 날짜">‹</button>
           <div class="text-center flex-1">
-            <div class="flex items-center justify-center gap-2">
+            <div class="flex items-center justify-center gap-1.5 flex-wrap">
               <input type="date" value="${selectedDate}" onchange="AppActions.setDate(this.value)" class="date-hidden-picker" id="date-picker-input" />
               <label for="date-picker-input" class="cursor-pointer flex items-center gap-1.5">
-                <span class="text-lg font-black tracking-tight text-white">${dtInfo.full}</span>
+                <span class="text-lg font-black tracking-tight ${holInfo.isHoliday || holInfo.dow === 0 ? 'text-rose-300' : (holInfo.dow === 6 ? 'text-cyan-300' : 'text-white')}">${dtInfo.full}</span>
                 <span class="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">📅 달력</span>
               </label>
+              ${holInfo.isOffDay ? `
+                <span class="text-[11px] px-2 py-0.5 rounded-full ${holInfo.isHoliday ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/35'} font-extrabold">
+                  ${holInfo.label} · 회사운동 휴식
+                </span>
+              ` : ''}
             </div>
             <div class="text-xs text-slate-400 mt-0.5">
               오늘 완료 <strong class="text-emerald-400">${doneCount}개 종목</strong> · 총 볼륨 <strong class="text-cyan-400">${todayVolume.toLocaleString()}kg</strong>
@@ -2125,7 +2259,8 @@
           if (status === 'done') {
             statusBadge = `<div class="ex-result-badge done">${parsed.display || raw}</div>`;
           } else if (status === 'rest') {
-            statusBadge = `<div class="ex-result-badge rest">🌙 ${parsed.display}</div>`;
+            const isAutoOfficeRest = OFFICE_REST_EX_IDS.has(ex.id) && holInfo.isOffDay && raw === '휴식';
+            statusBadge = `<div class="ex-result-badge rest">🌙 ${isAutoOfficeRest ? `휴식 (${holInfo.label} 기본)` : parsed.display}</div>`;
           } else if (status === 'pain') {
             statusBadge = `<div class="ex-result-badge pain">⚠️ ${parsed.display}</div>`;
           } else if (status === 'skip') {
@@ -2148,6 +2283,7 @@
                   </div>
                   <div class="flex items-center gap-1.5 flex-wrap mt-1">
                     <span class="part-badge ${ex.category}">${ex.part}</span>
+                    ${getRepsPerSet(ex.id) !== 10 ? `<span class="guide-hint-pill" style="color:#6ee7b7; border-color:rgba(16,185,129,0.4);">세트당 ${getRepsPerSet(ex.id)}회</span>` : ''}
                     ${pr.maxW ? `<span class="pr-mini-badge">PR ${pr.maxW}kg</span>` : ''}
                     ${ex.type === 'cardio_dist' && (pr.maxDistKm > 0 || pr.maxMinutes > 0) ? `<span class="pr-mini-badge">최고 ${pr.maxDistKm}km·${pr.maxMinutes}분</span>` : ''}
                     ${(ex.type === 'multi_reps' || ex.type === 'reps') && pr.maxTotalReps > 0 ? `<span class="pr-mini-badge">최고 ${pr.maxTotalReps}회</span>` : ''}
@@ -2443,7 +2579,8 @@
     } else if (activeStatsSubTab === 'strength') {
       const selEx = appData.exercises.find((e) => e.id === selectedExerciseId) || appData.exercises[0];
       const pr = getExercisePR(selEx.id);
-      const est1RM = pr.maxW ? Math.round(pr.maxW * (1 + 10 / 30)) : 0;
+      const rps = getRepsPerSet(selEx.id);
+      const est1RM = pr.maxW ? Math.round(pr.maxW * (1 + rps / 30)) : 0;
 
       subContent = `
         <!-- Exercise Selector Pills -->
@@ -2663,7 +2800,7 @@
         <div class="card-glass p-3 text-center">
           <div class="text-xs text-slate-400">누적 웨이트 볼륨</div>
           <div class="text-lg font-black text-amber-400">${Math.round(totalVolumeTons).toLocaleString()}톤</div>
-          <div class="text-xs text-slate-400">세트당 10회 기준</div>
+          <div class="text-xs text-slate-400">세트당 10회(익스텐션 5회)</div>
         </div>
       </div>
 
@@ -2761,11 +2898,16 @@
               });
             }
             const hasWorkout = hasLower || hasUpper || hasCardio;
+            const cHol = getKoreanHolidayInfo(dateStr);
+            const dayColorClass = isSel
+              ? 'text-emerald-300'
+              : ((cHol.isHoliday || cHol.dow === 0) ? 'text-rose-400' : (cHol.dow === 6 ? 'text-cyan-300' : 'text-slate-200'));
 
             return `
               <button onclick="AppActions.selectCalendarDay('${dateStr}')"
+                title="${cHol.label || dateStr}"
                 class="cal-cell ${isSel ? 'selected' : ''} ${hasWorkout ? 'has-workout' : ''}">
-                <span class="text-xs font-extrabold ${isSel ? 'text-emerald-300' : 'text-slate-200'}">${dayNum}</span>
+                <span class="text-xs font-extrabold ${dayColorClass}">${dayNum}</span>
                 ${info?.w ? `<span class="cal-weight">${info.w.toFixed(1)}</span>` : `<span class="cal-weight empty">-</span>`}
                 <div class="flex items-center justify-center gap-0.5 mt-0.5">
                   ${hasLower ? `<span class="dot lower" title="하체"></span>` : ''}
@@ -3408,10 +3550,10 @@
   window.addEventListener('DOMContentLoaded', () => {
     loadData();
     renderApp();
-    if (!localStorage.getItem('s24_apt_gym_26_guide_20261219a')) {
-      localStorage.setItem('s24_apt_gym_26_guide_20261219a', '1');
+    if (!localStorage.getItem('s24_update_20261220a')) {
+      localStorage.setItem('s24_update_20261220a', '1');
       setTimeout(() => {
-        showToast('✓ 우리 아파트 헬스장 26종 기구 가이드 & 회사 루틴 업데이트 완료!');
+        showToast('✓ 기구 통합 · 익스텐션 5회 · 회사운동 주말/공휴일 휴식 적용 완료!');
       }, 350);
     }
     window.addEventListener('resize', () => {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 's24-workout-pro-v9-20261219a';
+const CACHE_NAME = 's24-workout-pro-v10-20261220a';
 const EQUIP_IMAGES = Array.from({ length: 26 }, (_, i) => `./images/equip_${String(i + 1).padStart(2, '0')}.jpg`);
 const ASSETS = [
   './',

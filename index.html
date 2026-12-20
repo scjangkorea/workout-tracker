@@ -696,8 +696,8 @@
   <!-- Equipment Guide & 26-Machine Catalog Modal -->
   <div id="guide-modal-container"></div>
 
-  <script src="./seed_data.js?v=20261219a"></script>
-  <script src="./app.js?v=20261219a"></script>
+  <script src="./seed_data.js?v=20261220a"></script>
+  <script src="./app.js?v=20261220a"></script>
   <script>
     if ('serviceWorker' in navigator) {
       let refreshing = false;
@@ -708,7 +708,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=20261219a').then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=20261220a').then((reg) => {
           try { reg.update(); } catch (e) {}
         }).catch(() => {});
       });
