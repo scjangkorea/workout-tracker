@@ -221,8 +221,8 @@
       border-color: rgba(16, 185, 129, 0.52);
     }
     .ex-card.rest {
-      opacity: 0.75;
-      border-color: rgba(100, 116, 139, 0.25);
+      opacity: 0.92;
+      border-color: rgba(100, 116, 139, 0.28);
     }
     .ex-card.pain {
       border-color: rgba(244, 63, 94, 0.45);
@@ -696,8 +696,8 @@
   <!-- Equipment Guide & 26-Machine Catalog Modal -->
   <div id="guide-modal-container"></div>
 
-  <script src="./seed_data.js?v=20261220a"></script>
-  <script src="./app.js?v=20261220a"></script>
+  <script src="./seed_data.js?v=20261223a"></script>
+  <script src="./app.js?v=20261223a"></script>
   <script>
     if ('serviceWorker' in navigator) {
       let refreshing = false;
@@ -708,7 +708,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=20261220a').then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=20261223a').then((reg) => {
           try { reg.update(); } catch (e) {}
         }).catch(() => {});
       });

@@ -588,40 +588,167 @@
     return { status: 'done', raw: s, display: s };
   }
 
-  // Helper: Get latest done record for an exercise before or on date
-  function getLatestPresetForExercise(exId, beforeDate = '9999-12-31') {
-    const ex = appData.exercises.find((e) => e.id === exId);
+  // Effective raw workout value: every active exercise defaults to '휴식' when unrecorded
+  function getEffectiveWorkoutRaw(dayObj, ex) {
+    const stored = dayObj?.r?.[ex.id];
+    if (stored !== undefined && stored !== null && String(stored).trim() !== '') {
+      return String(stored).trim();
+    }
+    return ex?.archived ? '' : '휴식';
+  }
+
+  function getDefaultFallbackPreset(ex) {
     if (!ex) return 'O';
-    const sortedDates = Object.keys(appData.days).sort();
-    let latestRaw = null;
-    let latestDetailedCardio = null;
-    for (let i = sortedDates.length - 1; i >= 0; i--) {
-      const d = sortedDates[i];
-      if (d > beforeDate) continue;
-      const raw = appData.days[d]?.r?.[exId];
-      if (!raw) continue;
-      const parsed = parseWorkoutCell(raw, ex.type, ex.id);
-      if (parsed && parsed.status === 'done') {
-        if (!latestRaw) latestRaw = raw;
-        if (ex.type === 'cardio_dist' && (parsed.minutes > 0 || parsed.distanceKm > 0)) {
-          latestDetailedCardio = raw;
-          break;
-        }
-        if (ex.type !== 'cardio_dist') break;
-      }
-    }
-    if (ex.type === 'cardio_dist') {
-      if (latestDetailedCardio) return latestDetailedCardio;
-      return exId === 'running' ? 'O(20분 3.0km)' : 'O(30분 2.5km)';
-    }
-    if (latestRaw) return latestRaw;
     if (ex.defaultPreset) return ex.defaultPreset;
+    if (ex.type === 'cardio_dist') return ex.id === 'running' ? 'O(20분 3.0km)' : 'O(30분 2.5km)';
     if (ex.type === 'multi_reps') return 'O(50/30/50/30/30)';
     if (ex.type === 'check') return 'O';
-    if (ex.type === 'stairs') return 'O';
+    if (ex.type === 'stairs') return '5';
     if (ex.type === 'time') return 'O(60)';
     if (ex.type === 'reps') return '10 3';
     return 'O(40 3)';
+  }
+
+  // Helper: Get latest completed record (with date & parsed details) for an exercise
+  function getLatestDoneRecordForExercise(exId, beforeDate = '9999-12-31') {
+    const ex = appData.exercises.find((e) => e.id === exId);
+    if (!ex) return null;
+    const sortedDates = Object.keys(appData.days).sort();
+
+    const scan = (maxDate) => {
+      let latest = null;
+      let latestDetailed = null;
+      for (let i = sortedDates.length - 1; i >= 0; i--) {
+        const d = sortedDates[i];
+        if (d > maxDate) continue;
+        const raw = appData.days[d]?.r?.[exId];
+        if (!raw) continue;
+        const parsed = parseWorkoutCell(raw, ex.type, ex.id);
+        if (parsed && parsed.status === 'done') {
+          if (!latest) latest = { date: d, raw, parsed };
+          let isDetailed = false;
+          if (ex.type === 'weight') {
+            isDetailed = Boolean(parsed.items && parsed.items.length > 0);
+          } else if (ex.type === 'cardio_dist') {
+            isDetailed = Boolean(parsed.minutes > 0 || parsed.distanceKm > 0);
+          } else if (ex.type === 'time') {
+            isDetailed = Boolean(parsed.durations && parsed.durations.length > 0);
+          } else if (ex.type === 'multi_reps') {
+            isDetailed = Boolean(parsed.repList && parsed.repList.length > 0 && raw !== 'O');
+          } else if (ex.type === 'reps') {
+            isDetailed = Boolean(parsed.reps && parsed.sets);
+          } else if (ex.type === 'stairs') {
+            isDetailed = Boolean(raw !== 'O' && parsed.count > 0);
+          } else {
+            isDetailed = true;
+          }
+          if (isDetailed) {
+            latestDetailed = { date: d, raw, parsed };
+            break;
+          }
+        }
+      }
+      return { latest, latestDetailed };
+    };
+
+    let res = scan(beforeDate);
+    if (!res.latest && beforeDate !== '9999-12-31') {
+      res = scan('9999-12-31');
+    }
+    return {
+      latest: res.latest,
+      latestDetailed: res.latestDetailed,
+      fallbackPreset: getDefaultFallbackPreset(ex)
+    };
+  }
+
+  // Helper: Get latest done record raw string for an exercise before or on date
+  function getLatestPresetForExercise(exId, beforeDate = '9999-12-31') {
+    const ex = appData.exercises.find((e) => e.id === exId);
+    if (!ex) return 'O';
+    const info = getLatestDoneRecordForExercise(exId, beforeDate);
+    if (!info) return getDefaultFallbackPreset(ex);
+    if (ex.type === 'cardio_dist') {
+      if (info.latestDetailed) return info.latestDetailed.raw;
+      return info.fallbackPreset;
+    }
+    if (info.latestDetailed) return info.latestDetailed.raw;
+    if (info.latest) return info.latest.raw;
+    return info.fallbackPreset;
+  }
+
+  function diffDateDays(fromDateStr, toDateStr) {
+    if (!fromDateStr || !toDateStr) return null;
+    const [y1, m1, d1] = fromDateStr.split('-').map(Number);
+    const [y2, m2, d2] = toDateStr.split('-').map(Number);
+    const t1 = Date.UTC(y1, m1 - 1, d1);
+    const t2 = Date.UTC(y2, m2 - 1, d2);
+    return Math.round((t2 - t1) / 86400000);
+  }
+
+  function buildModalStateFromParsed(ex, parsed, fallbackParsed) {
+    if (ex.type === 'weight') {
+      let items = [{ w: 40, c: 3, tag: '' }];
+      if (parsed && parsed.status === 'done' && parsed.items && parsed.items.length > 0) {
+        items = JSON.parse(JSON.stringify(parsed.items));
+      } else if (fallbackParsed && fallbackParsed.items && fallbackParsed.items.length > 0) {
+        items = JSON.parse(JSON.stringify(fallbackParsed.items));
+      }
+      return { type: 'weight', items };
+    }
+    if (ex.type === 'time') {
+      let durations = [60];
+      if (parsed && parsed.status === 'done' && parsed.durations && parsed.durations.length > 0) {
+        durations = [...parsed.durations];
+      } else if (fallbackParsed && fallbackParsed.durations && fallbackParsed.durations.length > 0) {
+        durations = [...fallbackParsed.durations];
+      }
+      return { type: 'time', durations };
+    }
+    if (ex.type === 'multi_reps') {
+      let repList = [50, 30, 50, 30, 30];
+      if (parsed && parsed.status === 'done' && parsed.repList && parsed.repList.length > 0) {
+        repList = [...parsed.repList];
+      } else if (fallbackParsed && fallbackParsed.repList && fallbackParsed.repList.length > 0) {
+        repList = [...fallbackParsed.repList];
+      }
+      return { type: 'multi_reps', repList };
+    }
+    if (ex.type === 'reps') {
+      let reps = 10, sets = 3;
+      if (parsed && parsed.status === 'done' && parsed.reps) {
+        reps = parsed.reps;
+        sets = parsed.sets || 3;
+      } else if (fallbackParsed && fallbackParsed.reps) {
+        reps = fallbackParsed.reps;
+        sets = fallbackParsed.sets || 3;
+      }
+      return { type: 'reps', reps, sets };
+    }
+    if (ex.type === 'stairs') {
+      let count = 5;
+      if (parsed && parsed.status === 'done' && parsed.raw !== 'O' && parsed.count) {
+        count = parsed.count;
+      } else if (fallbackParsed && fallbackParsed.raw !== 'O' && fallbackParsed.count) {
+        count = fallbackParsed.count;
+      } else if (parsed && parsed.status === 'done' && parsed.count) {
+        count = parsed.count;
+      }
+      return { type: 'stairs', count };
+    }
+    if (ex.type === 'cardio_dist') {
+      let minutes = ex.id === 'running' ? 20 : 30;
+      let distanceKm = ex.id === 'running' ? 3.0 : 2.5;
+      if (parsed && parsed.status === 'done' && (parsed.minutes > 0 || parsed.distanceKm > 0)) {
+        minutes = parsed.minutes;
+        distanceKm = parsed.distanceKm;
+      } else if (fallbackParsed && (fallbackParsed.minutes > 0 || fallbackParsed.distanceKm > 0)) {
+        minutes = fallbackParsed.minutes;
+        distanceKm = fallbackParsed.distanceKm;
+      }
+      return { type: 'cardio_dist', minutes, distanceKm };
+    }
+    return { type: 'check' };
   }
 
   // Get top frequent done values for quick chips in modal
@@ -716,21 +843,6 @@
     }
     if (!appData.days[dateStr].r) appData.days[dateStr].r = {};
     if (!appData.days[dateStr].t) appData.days[dateStr].t = [];
-
-    // Default office workouts (회사 경사푸시업, 회사 스쿼트, 회사계단) to '휴식' on weekends & Korean public holidays
-    const holInfo = getKoreanHolidayInfo(dateStr);
-    if (holInfo.isOffDay) {
-      let autoRestAdded = false;
-      for (const oid of OFFICE_REST_EX_IDS) {
-        if (appData.days[dateStr].r[oid] === undefined) {
-          appData.days[dateStr].r[oid] = '휴식';
-          autoRestAdded = true;
-        }
-      }
-      if (autoRestAdded) {
-        saveData();
-      }
-    }
     return appData.days[dateStr];
   }
 
@@ -919,38 +1031,21 @@
       showToast('선택한 추천 루틴 순서로 운동 목록이 정렬되었습니다!');
     },
     quickToggleDone(exId) {
-      vibrate(20);
-      const dayObj = ensureDayObject(selectedDate);
-      const ex = appData.exercises.find((e) => e.id === exId);
-      if (!ex) return;
-      const currentRaw = dayObj.r[exId];
-      const parsed = currentRaw ? parseWorkoutCell(currentRaw, ex.type, ex.id) : null;
-
-      if ((parsed && parsed.status === 'done') || ex.type === 'cardio_dist') {
-        // Open modal to enter/edit time & distance or sets
-        window.AppActions.openExerciseModal(exId);
-      } else {
-        // Fill with latest preset immediately!
-        const preset = getLatestPresetForExercise(exId, selectedDate);
-        dayObj.r[exId] = preset;
-        saveData();
-        showToast(`${ex.shortName}: ${preset} 기록 완료!`);
-        renderApp();
-      }
+      // Open input modal pre-filled with the last set info so user can confirm or adjust before saving
+      window.AppActions.openExerciseModal(exId);
     },
     quickSetRest(exId) {
       vibrate(12);
+      const ex = appData.exercises.find((e) => e.id === exId);
       const dayObj = ensureDayObject(selectedDate);
-      if (dayObj.r[exId] === '휴식') {
-        if (OFFICE_REST_EX_IDS.has(exId) && getKoreanHolidayInfo(selectedDate).isOffDay) {
-          dayObj.r[exId] = '';
-        } else {
-          delete dayObj.r[exId];
-        }
-      } else {
+      const hasSeedEntry = Boolean(window.INITIAL_WORKOUT_DATA?.days?.[selectedDate]?.r?.[exId]);
+      if (hasSeedEntry) {
         dayObj.r[exId] = '휴식';
+      } else {
+        delete dayObj.r[exId];
       }
       saveData();
+      if (ex) showToast(`${ex.shortName}: 휴식(기본값)으로 변경됨`);
       renderApp();
     },
     applyDayTag(tag) {
@@ -962,18 +1057,19 @@
       } else {
         dayObj.t.push(tag);
       }
-      // If batch rest tag clicked, offer to mark corresponding exercises as rest
+      // If batch rest tag clicked, mark corresponding non-completed exercises with that tag
       if (tag === '휴식' || tag === '하체 휴식' || tag === '상체 휴식') {
         appData.exercises.forEach((ex) => {
           if (ex.archived) return;
           if (ex.category === 'cardio' && ex.id !== 'hanging') return;
           if (tag === '하체 휴식' && ex.category !== 'lower') return;
           if (tag === '상체 휴식' && ex.category !== 'upper') return;
-          if (!dayObj.r[ex.id]) {
+          const curRaw = dayObj.r[ex.id];
+          if (!curRaw || curRaw === '휴식') {
             dayObj.r[ex.id] = tag;
           }
         });
-        showToast(`미기록 운동에 '${tag}' 일괄 적용 완료!`);
+        showToast(`미완료 운동에 '${tag}' 일괄 적용 완료!`);
       }
       saveData();
       renderApp();
@@ -982,69 +1078,34 @@
       vibrate(15);
       editingExerciseId = exId;
       const ex = appData.exercises.find((e) => e.id === exId);
+      if (!ex) return;
       const dayObj = ensureDayObject(selectedDate);
-      const currentRaw = dayObj.r[exId] || getLatestPresetForExercise(exId, selectedDate);
-      const parsed = parseWorkoutCell(currentRaw, ex.type, ex.id);
+      const storedRaw = dayObj.r[exId] || '';
+      const todayParsed = storedRaw ? parseWorkoutCell(storedRaw, ex.type, ex.id) : null;
+      const lastInfo = getLatestDoneRecordForExercise(exId, shiftDate(selectedDate, -1));
+      const fallbackParsed = parseWorkoutCell(lastInfo?.fallbackPreset || getDefaultFallbackPreset(ex), ex.type, ex.id);
+      const lastPreferredParsed = lastInfo?.latestDetailed?.parsed || lastInfo?.latest?.parsed || null;
 
-      if (ex.type === 'weight') {
-        let items = [{ w: 40, c: 3, tag: '' }];
-        if (parsed && parsed.status === 'done' && parsed.items && parsed.items.length > 0) {
-          items = JSON.parse(JSON.stringify(parsed.items));
-        } else {
-          const fallbackP = parseWorkoutCell(getLatestPresetForExercise(exId, selectedDate), ex.type, ex.id);
-          if (fallbackP && fallbackP.items && fallbackP.items.length > 0) {
-            items = JSON.parse(JSON.stringify(fallbackP.items));
-          }
-        }
-        modalState = { type: 'weight', items, rawInput: dayObj.r[exId] || '' };
-      } else if (ex.type === 'time') {
-        let durations = [60];
-        if (parsed && parsed.status === 'done' && parsed.durations) {
-          durations = [...parsed.durations];
-        } else {
-          const fallbackP = parseWorkoutCell(getLatestPresetForExercise(exId, selectedDate), ex.type, ex.id);
-          if (fallbackP && fallbackP.durations) durations = [...fallbackP.durations];
-        }
-        modalState = { type: 'time', durations };
-      } else if (ex.type === 'multi_reps') {
-        let repList = [50, 30, 50, 30, 30];
-        if (parsed && parsed.status === 'done' && parsed.repList && parsed.repList.length > 0) {
-          repList = [...parsed.repList];
-        } else {
-          const fallbackP = parseWorkoutCell(getLatestPresetForExercise(exId, selectedDate), ex.type, ex.id);
-          if (fallbackP && fallbackP.repList && fallbackP.repList.length > 0) {
-            repList = [...fallbackP.repList];
-          }
-        }
-        modalState = { type: 'multi_reps', repList };
-      } else if (ex.type === 'reps') {
-        let reps = 10, sets = 3;
-        if (parsed && parsed.status === 'done') {
-          reps = parsed.reps || 10;
-          sets = parsed.sets || 3;
-        }
-        modalState = { type: 'reps', reps, sets };
-      } else if (ex.type === 'stairs') {
-        let count = 5;
-        if (parsed && parsed.status === 'done' && parsed.count) count = parsed.count;
-        modalState = { type: 'stairs', count };
-      } else if (ex.type === 'cardio_dist') {
-        let minutes = ex.id === 'running' ? 20 : 30;
-        let distanceKm = ex.id === 'running' ? 3.0 : 2.5;
-        if (parsed && parsed.status === 'done' && (parsed.minutes > 0 || parsed.distanceKm > 0)) {
-          minutes = parsed.minutes;
-          distanceKm = parsed.distanceKm;
-        } else {
-          const fallbackP = parseWorkoutCell(getLatestPresetForExercise(exId, selectedDate), ex.type, ex.id);
-          if (fallbackP && (fallbackP.minutes > 0 || fallbackP.distanceKm > 0)) {
-            minutes = fallbackP.minutes;
-            distanceKm = fallbackP.distanceKm;
-          }
-        }
-        modalState = { type: 'cardio_dist', minutes, distanceKm };
+      if (todayParsed && todayParsed.status === 'done') {
+        modalState = buildModalStateFromParsed(ex, todayParsed, lastPreferredParsed || fallbackParsed);
       } else {
-        modalState = { type: 'check' };
+        modalState = buildModalStateFromParsed(ex, lastPreferredParsed, fallbackParsed);
       }
+      modalState.rawInput = storedRaw;
+      renderModal();
+    },
+    modalApplyLastSet() {
+      vibrate(12);
+      if (!editingExerciseId) return;
+      const ex = appData.exercises.find((e) => e.id === editingExerciseId);
+      if (!ex) return;
+      const lastInfo = getLatestDoneRecordForExercise(editingExerciseId, shiftDate(selectedDate, -1));
+      const fallbackParsed = parseWorkoutCell(lastInfo?.fallbackPreset || getDefaultFallbackPreset(ex), ex.type, ex.id);
+      const lastPreferredParsed = lastInfo?.latestDetailed?.parsed || lastInfo?.latest?.parsed || null;
+      const prevRawInput = modalState?.rawInput || '';
+      modalState = buildModalStateFromParsed(ex, lastPreferredParsed, fallbackParsed);
+      modalState.rawInput = prevRawInput;
+      showToast('마지막 세트 정보를 불러왔습니다.');
       renderModal();
     },
     closeModal() {
@@ -1228,12 +1289,13 @@
       const ex = appData.exercises.find((e) => e.id === editingExerciseId);
       const dayObj = ensureDayObject(selectedDate);
       if (!rawStr) {
-        if (OFFICE_REST_EX_IDS.has(editingExerciseId) && getKoreanHolidayInfo(selectedDate).isOffDay) {
-          dayObj.r[editingExerciseId] = '';
+        const hasSeedEntry = Boolean(window.INITIAL_WORKOUT_DATA?.days?.[selectedDate]?.r?.[editingExerciseId]);
+        if (hasSeedEntry) {
+          dayObj.r[editingExerciseId] = '휴식';
         } else {
           delete dayObj.r[editingExerciseId];
         }
-        showToast(`${ex.shortName} 기록 삭제됨`);
+        showToast(`${ex.shortName}: 휴식(기본값)으로 초기화됨`);
       } else {
         dayObj.r[editingExerciseId] = rawStr;
         showToast(`${ex.shortName}: ${rawStr} 저장됨!`);
@@ -1403,7 +1465,7 @@
           w,
           `"${tags.replace(/"/g, '""')}"`,
           ...appData.exercises.map((e) => {
-            const v = info.r?.[e.id] || '';
+            const v = getEffectiveWorkoutRaw(info, e);
             return v.includes(',') ? `"${v}"` : v;
           })
         ];
@@ -1511,6 +1573,65 @@
     const pr = getExercisePR(editingExerciseId);
     const freqList = getFrequentRecordsForExercise(editingExerciseId, 6);
     const currentRaw = appData.days[selectedDate]?.r?.[editingExerciseId] || '';
+    const todayParsed = currentRaw ? parseWorkoutCell(currentRaw, ex.type, ex.id) : null;
+    const isEditingDone = Boolean(todayParsed && todayParsed.status === 'done');
+
+    const lastInfo = getLatestDoneRecordForExercise(editingExerciseId, shiftDate(selectedDate, -1));
+    const lastRec = lastInfo?.latest || null;
+    const lastDetailed = lastInfo?.latestDetailed || null;
+    const fallbackPreset = lastInfo?.fallbackPreset || getDefaultFallbackPreset(ex);
+    const fallbackParsed = parseWorkoutCell(fallbackPreset, ex.type, ex.id);
+
+    let lastSetBannerHTML = '';
+    if (lastRec) {
+      const lastDtFmt = formatKoreanDate(lastRec.date).full;
+      const dDiff = diffDateDays(lastRec.date, selectedDate);
+      const diffLabel = dDiff === 1 ? '어제' : (dDiff > 1 ? `${dDiff}일 전` : (dDiff === 0 ? '오늘' : (dDiff < 0 ? `${Math.abs(dDiff)}일 후` : '')));
+      const lastDisplayText = lastRec.parsed?.display || lastRec.raw;
+      let lastSubNote = '';
+      if (isEditingDone) {
+        lastSubNote = '직전 수행 기록 (현재 오늘 기록 수정 중)';
+      } else if (lastDetailed && lastDetailed.date !== lastRec.date) {
+        lastSubNote = `최근 상세 세트 (${lastDetailed.date}): ${lastDetailed.parsed?.display || lastDetailed.raw} 자동 반영됨`;
+      } else if (!lastDetailed && (ex.type === 'cardio_dist' || ex.type === 'weight' || ex.type === 'stairs')) {
+        lastSubNote = `상세 세트 기록 없음 · 기본값(${fallbackParsed?.display || fallbackPreset}) 표시 중`;
+      } else {
+        lastSubNote = '입력창에 마지막 세트 정보가 자동 반영되었습니다';
+      }
+      const canApplyLast = modalState.type !== 'check' && Boolean(lastDetailed || lastRec);
+
+      lastSetBannerHTML = `
+        <div class="p-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/35 mb-3.5">
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <span class="text-xs font-extrabold text-cyan-300">📌 마지막 세트 정보</span>
+            <span class="text-[11px] font-bold text-slate-300">${lastDtFmt}${diffLabel ? ` · ${diffLabel}` : ''}</span>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-sm font-black text-white break-keep">${lastDisplayText}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5 break-keep">${lastSubNote}</div>
+            </div>
+            ${canApplyLast ? `
+              <button onclick="AppActions.modalApplyLastSet()" class="px-2.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-extrabold shrink-0">
+                ↺ 불러오기
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      lastSetBannerHTML = `
+        <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-700/70 mb-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold text-slate-300">📌 마지막 세트 정보</span>
+            <span class="text-[11px] text-slate-400">첫 기록</span>
+          </div>
+          <div class="text-xs text-slate-400 mt-1 break-keep">
+            이전 완료 기록이 없어 기본 세트(<strong class="text-slate-200">${fallbackParsed?.display || fallbackPreset}</strong>)로 시작합니다.
+          </div>
+        </div>
+      `;
+    }
 
     let bodyHTML = '';
     if (modalState.type === 'weight') {
@@ -1744,6 +1865,8 @@
             </div>
           </div>
 
+          ${lastSetBannerHTML}
+
           ${bodyHTML}
 
           <button onclick="AppActions.modalSaveStructured()" class="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base shadow-lg shadow-emerald-500/25 mb-4">
@@ -1773,9 +1896,9 @@
             </div>
           </div>
 
-          ${currentRaw ? `
+          ${currentRaw && currentRaw !== '휴식' ? `
             <button onclick="AppActions.modalSaveDirectString('')" class="w-full py-2 text-xs text-rose-400 font-semibold">
-              이 날의 ${ex.name} 기록 비우기 (초기화)
+              이 날의 ${ex.name} 기록 초기화 (휴식으로 변경)
             </button>
           ` : ''}
         </div>
@@ -2018,12 +2141,13 @@
       ? Math.round((wCtx.currentW - wCtx.prevW) * 100) / 100
       : null;
 
-    // Count today's completed exercises
+    // Count today's completed exercises (all active unrecorded exercises default to '휴식')
     let doneCount = 0;
     let restCount = 0;
     let todayVolume = 0;
     appData.exercises.forEach((ex) => {
-      const raw = dayObj.r[ex.id];
+      if (ex.archived && !dayObj.r[ex.id]) return;
+      const raw = getEffectiveWorkoutRaw(dayObj, ex);
       if (!raw) return;
       const p = parseWorkoutCell(raw, ex.type, ex.id);
       if (p?.status === 'done') {
@@ -2240,33 +2364,30 @@
       </div>
 
       <div class="text-[11px] text-slate-400 mb-2 px-1 flex items-center justify-between">
-        <span>💡 <b>장비명</b>을 터치하면 <b>실물 사진·세팅법·팁</b>이 열립니다</span>
+        <span>💡 <b>장비명</b> 터치: 사진·세팅법 · <b>운동 입력</b> 터치: 마지막 세트 자동 표시</span>
         <span>표시 <b>${filteredExercises.length}</b>종</span>
       </div>
 
       <!-- Exercise Cards List (2-Row Full-Name Layout without Truncation) -->
       <div class="space-y-2.5 pb-6">
         ${filteredExercises.map((ex) => {
-          const raw = dayObj.r[ex.id] || '';
+          const raw = getEffectiveWorkoutRaw(dayObj, ex);
           const parsed = raw ? parseWorkoutCell(raw, ex.type, ex.id) : null;
-          const preset = getLatestPresetForExercise(ex.id, shiftDate(selectedDate, -1));
           const pr = getExercisePR(ex.id);
-          const status = parsed ? parsed.status : 'none';
+          const status = parsed ? parsed.status : 'rest';
           const hasGuide = Boolean(ex.guide || ex.equipNo);
           const routineStepInfo = routineStepMap[ex.id] || null;
 
           let statusBadge = '';
           if (status === 'done') {
             statusBadge = `<div class="ex-result-badge done">${parsed.display || raw}</div>`;
-          } else if (status === 'rest') {
-            const isAutoOfficeRest = OFFICE_REST_EX_IDS.has(ex.id) && holInfo.isOffDay && raw === '휴식';
-            statusBadge = `<div class="ex-result-badge rest">🌙 ${isAutoOfficeRest ? `휴식 (${holInfo.label} 기본)` : parsed.display}</div>`;
           } else if (status === 'pain') {
             statusBadge = `<div class="ex-result-badge pain">⚠️ ${parsed.display}</div>`;
           } else if (status === 'skip') {
             statusBadge = `<div class="ex-result-badge skip">✕ ${parsed.display}</div>`;
           } else {
-            statusBadge = `<div class="flex items-center gap-1.5 flex-wrap"><span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[11px] font-bold">미입력</span><span class="text-xs text-slate-400">직전: <span class="text-slate-300 font-semibold">${preset}</span></span></div>`;
+            const isAutoOfficeRest = OFFICE_REST_EX_IDS.has(ex.id) && holInfo.isOffDay && raw === '휴식';
+            statusBadge = `<div class="ex-result-badge rest">🌙 ${isAutoOfficeRest ? `휴식 (${holInfo.label})` : (parsed?.display || '휴식')}</div>`;
           }
 
           return `
@@ -2310,11 +2431,13 @@
                       ✓ 완료·수정
                     </button>
                   ` : `
-                    <button onclick="AppActions.quickSetRest('${ex.id}')" class="big-action-btn rest-btn ${status === 'rest' ? 'active' : ''}" title="휴식 표시">
-                      휴식
-                    </button>
-                    <button onclick="AppActions.quickToggleDone('${ex.id}')" class="big-action-btn o-btn" title="${ex.type === 'cardio_dist' ? '시간 및 거리 입력' : '클릭 시 직전 세트로 완료 입력'}">
-                      ${ex.type === 'cardio_dist' ? '○ 시간·거리' : '○ 완료입력'}
+                    ${status !== 'rest' ? `
+                      <button onclick="AppActions.quickSetRest('${ex.id}')" class="big-action-btn rest-btn" title="휴식으로 변경">
+                        휴식
+                      </button>
+                    ` : ''}
+                    <button onclick="AppActions.openExerciseModal('${ex.id}')" class="big-action-btn o-btn" title="${ex.type === 'cardio_dist' ? '마지막 기록 불러와 시간·거리 입력' : '마지막 세트 불러와 운동 입력'}">
+                      ${ex.type === 'cardio_dist' ? '✍️ 시간·거리 입력' : '✍️ 운동 입력'}
                     </button>
                   `}
                 </div>
@@ -2955,7 +3078,7 @@
               </div>
             `).join('')}
           </div>
-        ` : `<div class="text-xs text-slate-400 py-3 text-center">완료된 운동 기록이 없습니다. (${otherExercisesOnSelected[0]?.raw || '미기록'})</div>`}
+        ` : `<div class="text-xs text-slate-400 py-3 text-center">완료된 운동 기록이 없습니다. (${otherExercisesOnSelected[0]?.raw || '휴식'})</div>`}
       </div>
 
       <!-- Annual Grass Heatmap -->
@@ -3550,10 +3673,10 @@
   window.addEventListener('DOMContentLoaded', () => {
     loadData();
     renderApp();
-    if (!localStorage.getItem('s24_update_20261220a')) {
-      localStorage.setItem('s24_update_20261220a', '1');
+    if (!localStorage.getItem('s24_update_20261223a')) {
+      localStorage.setItem('s24_update_20261223a', '1');
       setTimeout(() => {
-        showToast('✓ 기구 통합 · 익스텐션 5회 · 회사운동 주말/공휴일 휴식 적용 완료!');
+        showToast('✓ 운동 기본값 휴식 적용 · 입력 시 마지막 세트 자동 표시 완료!');
       }, 350);
     }
     window.addEventListener('resize', () => {
